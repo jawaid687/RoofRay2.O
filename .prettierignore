@@ -1,0 +1,6 @@
+data/
+pipeline/.venv/
+pnpm-lock.yaml
+# one entry per line, aligned by hand; Prettier would explode it
+shared/assumptions.json
+shared/panels.json

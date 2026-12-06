@@ -1,0 +1,13 @@
+{
+  "name": "roofray",
+  "private": true,
+  "scripts": {
+    "test": "cd pipeline && uv run pytest -q -p no:warnings",
+    "prepare": "husky"
+  },
+  "devDependencies": {
+    "husky": "^9.1.7",
+    "lint-staged": "^17.7.0",
+    "prettier": "^3.10.2"
+  }
+}
