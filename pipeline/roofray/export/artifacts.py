@@ -51,7 +51,21 @@ def _ring(geom) -> list[list[float]]:
     return [[round(x, 2), round(y, 2)] for x, y in geom.exterior.coords]
 
 
-def chunk(bid: str, row: pd.Series, footprint, setback: float, cell_x: np.ndarray, cell_y_top: np.ndarray,
+def usable_polygon(footprint, setback: float, min_width: float):
+    """Footprint inset by `setback`, with parts narrower than `min_width` removed (FINANCE_MODEL.md §2).
+
+    Morphological opening: shrink by min_width/2 then grow back, clipped to the inset polygon, so any
+    strip thinner than min_width vanishes and wider parts keep their shape (mitre joins keep corners square).
+    """
+    inset = footprint.buffer(-setback, join_style="mitre")
+    if inset.is_empty:
+        return inset
+    r = min_width / 2 - 1e-3  # 1 mm slack: a strip of exactly min_width erodes to a line and must survive ("< 2 m" drops)
+    opened = inset.buffer(-r, join_style="mitre").buffer(r, join_style="mitre")
+    return opened.intersection(inset)
+
+
+def chunk(bid: str, row: pd.Series, footprint, usable, cell_x: np.ndarray, cell_y_top: np.ndarray,
           vis: np.ndarray, svf_u8: np.ndarray, irr: dict[str, np.ndarray], n_patches: int,
           engine_version: str) -> tuple[dict, dict[str, np.ndarray]]:
     """One building's chunk. `cell_x` / `cell_y_top` are the UTM west / north edges of each roof cell (whole metres)."""
@@ -64,7 +78,7 @@ def chunk(bid: str, row: pd.Series, footprint, setback: float, cell_x: np.ndarra
         raise ValueError(f"building {bid} too large for uint16 cell offsets")
     meta = {
         "id": bid, "height_m": round(float(row["height_m"]), 2), "height_conf": round(float(row["height_conf"]), 3),
-        "footprint_utm": _ring(footprint), "usable_utm": _ring(footprint.buffer(-setback, join_style="mitre")),
+        "footprint_utm": _ring(footprint), "usable_utm": _ring(usable),
         "origin_utm": [x0, y0], "cell_m": 1.0, "n_cells": int(vis.shape[0]), "n_patches": int(n_patches),
         "words_per_cell": int(vis.shape[1]), "engine_version": engine_version,
     }

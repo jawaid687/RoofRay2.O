@@ -4,19 +4,38 @@ Every mistake that cost a re-run goes here: what went wrong, why, and the rule t
 Newest last. Keep entries short.
 
 ## Working rule
+
 - **Write a file → test it immediately** (a unit test, or at least a run on synthetic data) before moving on. Don't stack untested files.
 - Check the actual numbers, not only pass/fail: print the magnitudes once and compare them with physics (closure, ratios).
 
 ## Log
 
 ### 2026-12-07 — Test bbox straddled two z15 tiles
+
 - **What:** `test_stages.py` used bbox 90.374–90.376 / 23.744–23.746, which crosses the z15 boundary at lat 23.74513 (tiles `15_24610_14157` / `14158`). The test expected one tile, so it failed.
-- **Rule:** before choosing a synthetic bbox, print `tiles.tile_bounds_lonlat(15, x, y)` and keep the bbox *and all synthetic buildings* inside one tile.
+- **Rule:** before choosing a synthetic bbox, print `tiles.tile_bounds_lonlat(15, x, y)` and keep the bbox _and all synthetic buildings_ inside one tile.
 
 ### 2026-12-07 — "Reference" building was inside the occluder's shadow
+
 - **What:** the lone 9 m house (the unshaded reference) sat 50 m east of a 60 m tower, so the tower shaded it in the afternoon below about 50° altitude. It was lit for only 0.91 of the patches, worse than the "shaded" house.
 - **Rule:** an unshaded reference must sit farther than `h_occluder / tan(10°)` (about 5.7·h) from any taller building, or in a direction where the sun never stands.
 
 ### 2026-12-07 — Mixing pandas Series of different length/index in pvlib calls
+
 - **What:** passing `pd.Series` (8760, hour index) and `pd.DatetimeIndex`-derived Series into `pvlib.irradiance.perez` broadcast against a 17,520-long series → `ValueError: operands could not be broadcast`.
 - **Rule:** convert everything to `np.ndarray` (`.to_numpy()`, `np.asarray`) before calling pvlib in engine/test code. Handle `nan` airmass with `np.nan_to_num` on the components.
+
+### 2026-12-07 — Stage read files it didn't declare in `_inputs()` (found by code review)
+
+- **What:** `stage_export` read `height/<tile>/meta.json` and `raw/tmy_meta.json`, but neither was in `_inputs("export")`, so a change to them alone left export cached and stale.
+- **Rule:** when writing a stage, grep its body for every `DATA /` path it opens and make sure each one is in `_inputs()`. Regression test: `test_export_reruns_when_only_height_meta_changes`.
+
+### 2026-12-07 — Morphological opening deleted a strip of exactly the minimum width
+
+- **What:** the sliver filter `buffer(-w/2).buffer(+w/2)` erodes a strip exactly `w` wide to zero width, so a strip the spec keeps ("discard < 2 m") was dropped.
+- **Rule:** at threshold boundaries, test the exact-threshold case. Erode by `w/2 − 1 mm`.
+
+### 2026-12-07 — Spec and implementation disagreed on documented inputs (airmass, SVF_β)
+
+- **What:** `sun.bin` documented `airmass` as a Perez input at the hour-mean sun, but the Python model used per-sub-sample airmass. The spec also said `E_iso × SVF_β`, while the code (correctly) used `× SVF_h` because pvlib's `E_iso` already contains `(1+cos β)/2`. A TS port that followed the spec would have broken the 0.5 % parity test.
+- **Rule:** when the implementation refines a formula, update the spec text itself (schema first, CLAUDE.md rule 3), not just an appended note.

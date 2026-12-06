@@ -49,6 +49,7 @@ for each line ℓ parallel to u (enumerated by DDA across the grid, sun-side fir
 ```
 
 Implementation notes:
+
 - Lines are sampled with bilinear (or nearest) lookups at sub-cell positions so arbitrary azimuths stay exact to within half a cell. Use a rotated-line DDA; each line is independent → **one CUDA thread per line**, `prange` over lines on CPU.
 - Only roof cells' results are packed into bitmasks; ground results feed the ground sun-hours raster.
 - Bitmask layout: `uint32[n_cells, ceil(n_patches/32)]`, bit = 1 → sunlit.
@@ -81,10 +82,10 @@ Store `SVF_h` as uint8 (×255) per cell.
 
 For a panel with tilt β, azimuth A_p, AOI from `cos θ = cos z·cos β + sin z·sin β·cos(A − A_p)`:
 
-- **Beam:** `E_b = DNI · max(cos θ, 0) · v` where `v ∈ {0,1}` is the bitmask bit for the sub-sample's patch. Hourly `v̄` = mean of the 4 sub-samples.
+- **Beam:** `E_b = DNI · max(cos θ, 0) · v` where `v ∈ {0,1}` is the bitmask bit for the sub-sample's patch, evaluated **per sub-sample** (θ, v and IAM of that sub-sample). The hourly value is the mean of the 4 sub-samples, which is the same as using the hourly `v̄` because the TMY irradiance is constant within the hour.
 - **Diffuse (Perez 1990, `allsitescomposite1990` coefficients),** components split:
-  - isotropic `E_iso` → × `SVF_β`
-  - circumsolar `E_cs` → × `v̄` (shaded together with beam)
+  - isotropic `E_iso` → × `SVF_h` (pvlib's `E_iso = DHI(1−F1)(1+cos β)/2` already carries the tilt view factor, so this equals `DHI(1−F1)·SVF_β` with `SVF_β` from §5; do **not** multiply by `SVF_β` again)
+  - circumsolar `E_cs` → × `v` per sub-sample (shaded together with beam)
   - horizon band `E_hz` → × `SVF_h`
 - **Ground reflected:** `E_g = GHI · ρ · (1 − cos β)/2`, roof albedo ρ from assumptions (default 0.25; bifacial uses rear gain factor instead).
 - **IAM:** ASHRAE `1 − b0 (1/cos θ − 1)`, b0 = 0.05, applied to beam + circumsolar.
@@ -94,7 +95,8 @@ For a panel with tilt β, azimuth A_p, AOI from `cos θ = cos z·cos β + sin z�
 Python uses `pvlib.irradiance.perez(..., return_components=True)`; TS ports the same equations and coefficient table. Parity test required.
 
 **Exact definition (implemented in `roofray/irradiance/poa.py`; the TS port must match):**
-- Perez is evaluated per **sub-sample** (that sub-sample's apparent zenith/azimuth, relative airmass Kasten-Young at that zenith) with the hour's DNI/DHI and `dni_extra` at the hour midpoint.
+
+- Perez is evaluated per **sub-sample** (that sub-sample's apparent zenith/azimuth) with the hour's DNI/DHI and `dni_extra` at the hour midpoint (`sun.bin` `dni_extra`). Relative airmass is computed per sub-sample from its apparent zenith z (deg) with Kasten-Young 1989: `AM = 1 / (cos z + 0.50572 · (96.07995 − z)^−1.6364)`. The hourly `airmass` block in `sun.bin` is informational only and is **not** used by the energy model.
 - pvlib's `poa_isotropic` already includes `(1 + cos β)/2`, so the sky term is `(E_iso + E_hz) × SVF_h` (equivalent to `DHI(1−F1)·SVF_β`).
 - Sub-samples with the sun below the horizon (patch −1): beam = circumsolar = horizon = 0, `E_iso = DHI·(1 + cos β)/2` (twilight diffuse kept).
 - IAM is evaluated per sub-sample, clipped to [0, 1], and set to 0 when cos θ ≤ 0.
@@ -147,14 +149,14 @@ These are for display. Energy for an actual layout is recomputed exactly in the 
 
 ## 11. Validation (tests)
 
-| Test | Criterion |
-|---|---|
+| Test                                       | Criterion                    |
+| ------------------------------------------ | ---------------------------- |
 | Shadow length, single box, known date/time | within 1 cell of `h / tan α` |
-| Sweep CPU vs CUDA | identical bitmasks |
-| Patch binning vs exact | annual beam < 1 % |
-| TS solar position vs pvlib | < 0.05° |
-| TS energy vs Python energy | annual < 0.5 % |
-| (Later) unshaded roof vs PVGIS PVcalc | < 3 % |
+| Sweep CPU vs CUDA                          | identical bitmasks           |
+| Patch binning vs exact                     | annual beam < 1 %            |
+| TS solar position vs pvlib                 | < 0.05°                      |
+| TS energy vs Python energy                 | annual < 0.5 %               |
+| (Later) unshaded roof vs PVGIS PVcalc      | < 3 %                        |
 
 ## 12. Extension points
 

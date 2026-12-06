@@ -52,6 +52,8 @@ def _inputs(stage: str, area: Area) -> list[Path]:
         + [DATA / "solar" / area.name / "sun.npz", raw / "tmy.parquet"],
         "export": sorted((DATA / "irradiance" / area.name).glob("*/cells_irr.npz"))
         + sorted((DATA / "shade" / area.name).glob("*/*"))
+        + sorted((DATA / "height" / area.name).glob("*/meta.json"))
+        + sorted(raw.glob("tmy_meta.json"))  # optional: written by ingest, absent for synthetic TMYs
         + [DATA / "irradiance" / area.name / "buildings_irr.parquet", DATA / "fuse" / area.name / "buildings.parquet",
            DATA / "solar" / area.name / "sun.npz", raw / "tmy.parquet"],
     }[stage]
@@ -270,7 +272,7 @@ def stage_export(area: Area) -> dict:
 
     from roofray.config import A
     from roofray.export import binary
-    from roofray.export.artifacts import chunk, sun_blocks
+    from roofray.export.artifacts import chunk, sun_blocks, usable_polygon
 
     out = DATA / "export" / area.name
     if out.exists():
@@ -291,7 +293,7 @@ def stage_export(area: Area) -> dict:
 
     b = gpd.read_parquet(DATA / "fuse" / area.name / "buildings.parquet").set_index("id")
     summary = pd.read_parquet(DATA / "irradiance" / area.name / "buildings_irr.parquet").set_index("id")
-    setback = float(A("layout.setback"))
+    setback, min_width = float(A("layout.setback")), float(A("layout.min_sliver_width"))
     n_chunks, chunk_bytes, kwh_all, gsh_all = 0, 0, [], []
     for tdir in sorted(p for p in (DATA / "shade" / area.name).iterdir() if p.is_dir()):
         k = tdir.name
@@ -307,7 +309,8 @@ def stage_export(area: Area) -> dict:
         for u, s0, s1 in zip(uniq, starts, list(starts[1:]) + [order.size]):
             sel = order[s0:s1]
             bid = id_of[int(u)]
-            cm, cb = chunk(bid, b.loc[bid], b.loc[bid, "geometry"], setback, cell_x[sel], cell_y[sel], z["vis"][sel],
+            fp = b.loc[bid, "geometry"]
+            cm, cb = chunk(bid, b.loc[bid], fp, usable_polygon(fp, setback, min_width), cell_x[sel], cell_y[sel], z["vis"][sel],
                            irr["svf_h_u8"][sel], {kk: irr[kk][sel] for kk in ("kwh_m2_yr", "shading_loss", "monthly_kwh_m2")},
                            int(z["n_patches"]), ENGINE_VERSION)
             chunk_bytes += binary.write(out / "chunks" / f"{bid}.bin", "chunk", cm, cb)

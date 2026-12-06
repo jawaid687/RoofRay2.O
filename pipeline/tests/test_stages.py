@@ -121,3 +121,19 @@ def test_pipeline_stages_end_to_end(env):
     mtime = (tiles[0] / "cells.npz").stat().st_mtime
     stages.run_stage("shade", a)
     assert (tiles[0] / "cells.npz").stat().st_mtime == mtime
+
+
+def test_export_reruns_when_only_height_meta_changes(env):
+    """Every file a stage reads must be in _inputs(), or the cache serves stale output."""
+    a, data = env
+    _write_raw(a, data)
+    for s in ["fuse", "height", "solar", "shade", "irradiance", "export"]:
+        stages.run_stage(s, a)
+    man = data / "export" / a.name / "manifest.json"
+    t0 = man.stat().st_mtime_ns
+    stages.run_stage("export", a)
+    assert man.stat().st_mtime_ns == t0  # cached
+    meta = next((data / "height" / a.name).glob("*/meta.json"))
+    meta.write_text(meta.read_text() + "\n")
+    stages.run_stage("export", a)
+    assert man.stat().st_mtime_ns != t0  # re-ran

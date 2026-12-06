@@ -30,26 +30,26 @@ Header JSON:
 
 `meta`: `area, lat, lon, year_source, pvgis_db, n_hours, n_sub, n_patches, patch_dalt_deg, engine_version, time_start_utc`
 
-| Block | dtype | shape | Notes |
-|---|---|---|---|
-| `ghi`, `dni`, `dhi` | float32 | [n_hours] | W/m², hour mean |
-| `temp` | float32 | [n_hours] | °C |
-| `wind` | float32 | [n_hours] | m/s at 10 m |
-| `dni_extra` | float32 | [n_hours] | W/m² |
-| `airmass` | float32 | [n_hours] | relative (Kasten-Young), at hour-mean sun position; 0 when sun below horizon |
-| `zenith`, `azimuth` | float32 | [n_hours, n_sub] | degrees, apparent; azimuth clockwise from N |
-| `patch` | int16 | [n_hours, n_sub] | sky patch id, −1 = sun below horizon |
-| `patch_vec` | float32 | [n_patches, 3] | mean unit sun vector (E, N, Up) |
+| Block               | dtype   | shape            | Notes                                                                                                                                                                                                                       |
+| ------------------- | ------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ghi`, `dni`, `dhi` | float32 | [n_hours]        | W/m², hour mean                                                                                                                                                                                                             |
+| `temp`              | float32 | [n_hours]        | °C                                                                                                                                                                                                                          |
+| `wind`              | float32 | [n_hours]        | m/s at 10 m                                                                                                                                                                                                                 |
+| `dni_extra`         | float32 | [n_hours]        | W/m²                                                                                                                                                                                                                        |
+| `airmass`           | float32 | [n_hours]        | **informational** (display/QA): relative (Kasten-Young) at the hour-mean sun position; 0 when sun below horizon. **Not a Perez input**: the energy model computes airmass per sub-sample from `zenith` (SHADE_ENGINE.md §6) |
+| `zenith`, `azimuth` | float32 | [n_hours, n_sub] | degrees, apparent; azimuth clockwise from N                                                                                                                                                                                 |
+| `patch`             | int16   | [n_hours, n_sub] | sky patch id, −1 = sun below horizon                                                                                                                                                                                        |
+| `patch_vec`         | float32 | [n_patches, 3]   | mean unit sun vector (E, N, Up)                                                                                                                                                                                             |
 
 ## `chunks/{id}.bin` (kind = `chunk`)
 
 `meta`: `id, height_m, height_conf, footprint_utm, usable_utm, origin_utm, cell_m, n_cells, n_patches, words_per_cell, engine_version`
 
-| Block | dtype | shape | Notes |
-|---|---|---|---|
-| `cell_ij` | uint16 | [n_cells, 2] | (col, row) offset from `origin_utm` (top-left of bbox), cell centre = `x0 + i + 0.5, y0 − j − 0.5` |
-| `vis` | uint32 | [n_cells, words_per_cell] | bit p of word p>>5 (LSB first) = 1 → patch p sunlit |
-| `svf_h` | uint8 | [n_cells] | horizontal sky-view factor × 255 |
-| `kwh_m2_yr` | float32 | [n_cells] | annual POA at default tilt |
-| `shading_loss` | float32 | [n_cells] | 0–1 at default tilt |
-| `monthly_kwh_m2` | float32 | [n_cells, 12] | default tilt |
+| Block            | dtype   | shape                     | Notes                                                                                              |
+| ---------------- | ------- | ------------------------- | -------------------------------------------------------------------------------------------------- |
+| `cell_ij`        | uint16  | [n_cells, 2]              | (col, row) offset from `origin_utm` (top-left of bbox), cell centre = `x0 + i + 0.5, y0 − j − 0.5` |
+| `vis`            | uint32  | [n_cells, words_per_cell] | bit p of word p>>5 (LSB first) = 1 → patch p sunlit                                                |
+| `svf_h`          | uint8   | [n_cells]                 | horizontal sky-view factor × 255                                                                   |
+| `kwh_m2_yr`      | float32 | [n_cells]                 | annual POA at default tilt                                                                         |
+| `shading_loss`   | float32 | [n_cells]                 | 0–1 at default tilt                                                                                |
+| `monthly_kwh_m2` | float32 | [n_cells, 12]             | default tilt                                                                                       |
