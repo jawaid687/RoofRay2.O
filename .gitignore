@@ -1,4 +1,4 @@
-data/
+/data/
 .claude/settings.local.json
 .venv/
 __pycache__/

@@ -103,6 +103,14 @@ def test_pipeline_stages_end_to_end(env):
     assert man["n_chunks"] == 3 and man["tiles"] == [tiles[0].name]
     hdr, sb = read_bin(ex / "sun.bin")
     assert hdr["meta"]["n_patches"] == int(z["n_patches"]) and sb["ghi"].shape == (8760,)
+    from roofray.solar.sun import CANONICAL_YEAR
+
+    assert hdr["meta"]["time_start_utc"].startswith(f"{CANONICAL_YEAR}-01-01")  # round-trip through sun.npz
+    assert stages.load_sun(a).hours[-1] == pd.Timestamp(f"{CANONICAL_YEAR}-12-31 23:00", tz="UTC")
+    mon = irr["monthly_kwh_m2"].mean(axis=0)
+    assert (mon > 60).all(), mon  # every month gets energy (bug: all of it landed in January)
+    assert abs(mon.sum() - irr["kwh_m2_yr"].mean()) < 1e-3 * mon.sum()
+    assert sb["dni_extra"].max() - sb["dni_extra"].min() > 80  # Earth–Sun distance varies ~±3.3 %
     tot = 0
     for bid in b["id"]:
         h, blk = read_bin(ex / "chunks" / f"{bid}.bin")

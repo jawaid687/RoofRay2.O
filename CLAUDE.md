@@ -68,7 +68,7 @@ uv run pytest tests/test_shade.py -k shadow_length   # one test by name
 uv sync --extra ee                                   # Earth Engine deps are an optional extra
 ```
 
-`web/` is not scaffolded yet (Day 4); the web parts of `just setup/test` are skipped until `web/package.json` exists.
+`web/` is scaffolded (Vite 8 + React 19 + TS 7 + MapLibre + deck.gl, vitest). Dev server serves `data/export` at `/data` and `shared/` at `/shared` (`web/vite.config.ts`). Parity fixtures: `cd pipeline && uv run python -m roofray.web_fixtures` → `web/src/__fixtures__/` (committed). Without Earth Engine auth, use the synthetic area: `just pipeline demo`.
 
 ## Pipeline architecture (what spans files)
 

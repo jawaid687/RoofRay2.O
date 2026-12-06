@@ -138,7 +138,9 @@ shadow_A(z) = F_A ∪ (F_A + v) ∪ ⋃_edges quad(e, e + v)        # swept pris
 
 ## 9. Solar position in the browser
 
-NOAA/Meeus algorithm (equation of time, declination, hour angle, refraction correction). Accuracy target: within 0.05° of pvlib SPA over the year for Dhaka (23.8°N, 90.4°E). Unit-tested against a fixture exported from Python.
+NOAA/Meeus algorithm (equation of time, declination, hour angle) with the **SPA refraction formula** pvlib uses (1013.25 hPa, 12 °C), in `web/src/shade/solarPosition.ts`. Accuracy target: **angular separation** from pvlib SPA (`nrel_numpy`, apparent) < 0.05° over the year for Dhaka, apparent elevation > −1°. Raw azimuth is compared only for zenith ≥ 10°: near the zenith Δaz ≈ separation / sin z, so a 0.007° separation shows up as 0.28° of azimuth at z = 1.4°. Fixture: `uv run python -m roofray.web_fixtures` → `web/src/__fixtures__/solar_position.json` (5,032 samples).
+
+Measured (checkpoint 3): max separation **0.015°**, max |Δzenith| 0.014°, max |Δazimuth| (z ≥ 10°) 0.038°.
 
 ## 10. Per-cell precomputed outputs
 

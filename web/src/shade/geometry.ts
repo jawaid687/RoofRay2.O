@@ -1,0 +1,258 @@
+/**
+ * Analytic shadow polygons for LOD1 prisms (SHADE_ENGINE.md §8). Pure functions, run in the shadow worker.
+ *
+ * All geometry is in a local true-north ENU frame (metres east/north of the area centroid), so the sun
+ * azimuth needs no grid-convergence correction here (unlike the UTM sweep in the pipeline).
+ *
+ *   offset v = −u · (h_A − z) / tan α                    u = (sin A, cos A) toward the sun
+ *   shadow_A(z) = F_A ∪ (F_A + v) ∪ ⋃_edges quad(e, e + v)   (convex F: = hull(F ∪ F + v))
+ *   ground  = ⋃_A shadow_A(0) − ⋃ footprints
+ *   roof(B) = ⋃_{A: h_A > h_B} shadow_A(h_B) ∩ F_B
+ */
+
+import Flatbush from "flatbush";
+import polygonClipping, {
+  type MultiPolygon,
+  type Pair,
+  type Polygon,
+  type Ring,
+} from "polygon-clipping";
+
+export type { MultiPolygon, Pair, Polygon, Ring };
+
+const RAD = Math.PI / 180;
+/** SHADE_ENGINE §8: cap shadow length (sun near the horizon). */
+export const MAX_SHADOW_M = 500;
+
+// ---------- local frame ----------
+
+/** Equirectangular ENU frame around (lat0, lon0). Scale error < 1e-4 within ±2 km (sub-decimetre). */
+export class LocalFrame {
+  readonly kx: number; // m per degree lon
+  readonly ky: number; // m per degree lat
+  constructor(
+    readonly lat0: number,
+    readonly lon0: number
+  ) {
+    const p = lat0 * RAD;
+    this.ky = 111132.954 - 559.822 * Math.cos(2 * p) + 1.175 * Math.cos(4 * p);
+    this.kx = 111412.84 * Math.cos(p) - 93.5 * Math.cos(3 * p);
+  }
+  toLocal(lon: number, lat: number): Pair {
+    return [(lon - this.lon0) * this.kx, (lat - this.lat0) * this.ky];
+  }
+  toLonLat(x: number, y: number): Pair {
+    return [this.lon0 + x / this.kx, this.lat0 + y / this.ky];
+  }
+}
+
+// ---------- buildings ----------
+
+export interface Prism {
+  id: string;
+  h: number; // m above ground
+  ring: Ring; // footprint outer ring, local metres, not closed
+  convex: boolean;
+  bbox: [number, number, number, number];
+}
+
+export function makePrism(id: string, h: number, ring: Ring): Prism {
+  const r = openRing(ring);
+  let x0 = Infinity,
+    y0 = Infinity,
+    x1 = -Infinity,
+    y1 = -Infinity;
+  for (const [x, y] of r) {
+    x0 = Math.min(x0, x);
+    y0 = Math.min(y0, y);
+    x1 = Math.max(x1, x);
+    y1 = Math.max(y1, y);
+  }
+  return { id, h, ring: r, convex: isConvex(r), bbox: [x0, y0, x1, y1] };
+}
+
+function openRing(r: Ring): Ring {
+  const n = r.length;
+  return n > 1 && r[0][0] === r[n - 1][0] && r[0][1] === r[n - 1][1]
+    ? r.slice(0, n - 1)
+    : r.slice();
+}
+
+function cross(o: Pair, a: Pair, b: Pair): number {
+  return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+}
+
+export function isConvex(r: Ring): boolean {
+  const n = r.length;
+  if (n < 3) return false;
+  let sign = 0;
+  for (let i = 0; i < n; i++) {
+    const c = cross(r[i], r[(i + 1) % n], r[(i + 2) % n]);
+    if (Math.abs(c) < 1e-9) continue;
+    const s = Math.sign(c);
+    if (sign === 0) sign = s;
+    else if (s !== sign) return false;
+  }
+  return sign !== 0;
+}
+
+/** Andrew's monotone chain; CCW, not closed. */
+export function convexHull(pts: Pair[]): Ring {
+  const p = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (p.length < 3) return p;
+  const lower: Pair[] = [];
+  for (const q of p) {
+    while (
+      lower.length >= 2 &&
+      cross(lower[lower.length - 2], lower[lower.length - 1], q) <= 0
+    )
+      lower.pop();
+    lower.push(q);
+  }
+  const upper: Pair[] = [];
+  for (let i = p.length - 1; i >= 0; i--) {
+    const q = p[i];
+    while (
+      upper.length >= 2 &&
+      cross(upper[upper.length - 2], upper[upper.length - 1], q) <= 0
+    )
+      upper.pop();
+    upper.push(q);
+  }
+  return lower.slice(0, -1).concat(upper.slice(0, -1));
+}
+
+// ---------- sun ----------
+
+export interface Sun {
+  altitude: number; // deg
+  azimuth: number; // deg clockwise from true N
+}
+
+/** Ground-plane shadow offset per metre of height above the receiver, or null when the sun is down. */
+export function shadowStep(sun: Sun): Pair | null {
+  if (sun.altitude <= 0) return null;
+  const k = 1 / Math.tan(sun.altitude * RAD);
+  const a = sun.azimuth * RAD;
+  return [-Math.sin(a) * k, -Math.cos(a) * k];
+}
+
+/** Shadow of prism `b` on the horizontal plane `dh` metres below its roof. */
+export function prismShadow(b: Prism, dh: number, step: Pair): Polygon[] {
+  if (dh <= 0) return [];
+  const L = dh * Math.hypot(step[0], step[1]);
+  const s = L > MAX_SHADOW_M ? MAX_SHADOW_M / L : 1;
+  const vx = step[0] * dh * s;
+  const vy = step[1] * dh * s;
+  const moved: Ring = b.ring.map(([x, y]) => [x + vx, y + vy]);
+  if (b.convex) return [[convexHull(b.ring.concat(moved))]];
+  const parts: Polygon[] = [[b.ring], [moved]];
+  const n = b.ring.length;
+  for (let i = 0; i < n; i++) {
+    const p = b.ring[i];
+    const q = b.ring[(i + 1) % n];
+    parts.push([[p, q, [q[0] + vx, q[1] + vy], [p[0] + vx, p[1] + vy]]]);
+  }
+  return polygonClipping.union(parts[0], ...parts.slice(1)); // MultiPolygon = Polygon[]
+}
+
+// ---------- layers ----------
+
+export class ShadowScene {
+  readonly index: Flatbush;
+  readonly hMax: number;
+  constructor(readonly prisms: Prism[]) {
+    this.index = new Flatbush(Math.max(prisms.length, 1));
+    for (const b of prisms) this.index.add(...b.bbox);
+    if (prisms.length === 0) this.index.add(0, 0, 0, 0);
+    this.index.finish();
+    this.hMax = prisms.reduce((m, b) => Math.max(m, b.h), 0);
+  }
+
+  /** ⋃ shadow_A(0) − ⋃ footprints, for prisms whose shadow can reach `clip` (local bbox). */
+  ground(sun: Sun, clip?: [number, number, number, number]): MultiPolygon {
+    const step = shadowStep(sun);
+    if (!step) return [];
+    const reach = Math.min(
+      this.hMax * Math.hypot(step[0], step[1]),
+      MAX_SHADOW_M
+    );
+    const ids = clip
+      ? this.index.search(...expandToward(clip, step, reach))
+      : this.prisms.map((_, i) => i);
+    const parts: Polygon[] = [];
+    for (const i of ids)
+      parts.push(...prismShadow(this.prisms[i], this.prisms[i].h, step));
+    if (parts.length === 0) return [];
+    const shadow = polygonClipping.union(parts[0], ...parts.slice(1));
+    const fps = (clip ? this.index.search(...clip) : ids).map(
+      (i) => [this.prisms[i].ring] as Polygon
+    );
+    let out = fps.length ? polygonClipping.difference(shadow, ...fps) : shadow;
+    if (clip) out = polygonClipping.intersection(out, [boxRing(clip)]);
+    return out;
+  }
+
+  /** Shadow cast onto roof `target` by taller neighbours: ⋃ shadow_A(h_B) ∩ F_B. */
+  roof(target: number, sun: Sun): MultiPolygon {
+    const step = shadowStep(sun);
+    const B = this.prisms[target];
+    if (!step || B.h >= this.hMax) return [];
+    const reach = Math.min(
+      (this.hMax - B.h) * Math.hypot(step[0], step[1]),
+      MAX_SHADOW_M
+    );
+    const parts: Polygon[] = [];
+    for (const i of this.index.search(...expandToward(B.bbox, step, reach))) {
+      const A = this.prisms[i];
+      if (i === target || A.h <= B.h) continue;
+      parts.push(...prismShadow(A, A.h - B.h, step));
+    }
+    if (parts.length === 0) return [];
+    return polygonClipping.intersection(
+      [B.ring],
+      polygonClipping.union(parts[0], ...parts.slice(1))
+    );
+  }
+}
+
+/** Grow `bb` toward the sun (−step direction) by `reach` metres: where occluders of `bb` can stand. */
+function expandToward(
+  bb: [number, number, number, number],
+  step: Pair,
+  reach: number
+): [number, number, number, number] {
+  const n = Math.hypot(step[0], step[1]) || 1;
+  const dx = (-step[0] / n) * reach;
+  const dy = (-step[1] / n) * reach;
+  return [
+    bb[0] + Math.min(dx, 0),
+    bb[1] + Math.min(dy, 0),
+    bb[2] + Math.max(dx, 0),
+    bb[3] + Math.max(dy, 0),
+  ];
+}
+
+function boxRing([x0, y0, x1, y1]: [number, number, number, number]): Ring {
+  return [
+    [x0, y0],
+    [x1, y0],
+    [x1, y1],
+    [x0, y1],
+  ];
+}
+
+export function polygonArea(mp: MultiPolygon): number {
+  let a = 0;
+  for (const poly of mp)
+    poly.forEach((ring, k) => {
+      let s = 0;
+      for (let i = 0; i < ring.length; i++) {
+        const p = ring[i];
+        const q = ring[(i + 1) % ring.length];
+        s += p[0] * q[1] - q[0] * p[1];
+      }
+      a += (k === 0 ? 1 : -1) * Math.abs(s / 2);
+    });
+  return a;
+}

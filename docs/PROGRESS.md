@@ -100,3 +100,45 @@ The checkpoint to resume from. **Next session: read this file first, then contin
 1. EE auth → `just pipeline dhanmondi` (all 7 stages), then check `data/export/dhanmondi/manifest.json` sizes/legend and `qa_floor_check.csv`. Then `just pipeline-all` with timings (PLAN Day 3, last box).
 2. Install tippecanoe; decide on heatmap PMTiles (item 3 above).
 3. **Day 4:** `web/` scaffold (Vite + React + TS + MapLibre + deck.gl), TS `roofray-bin` reader (test against a Python-written fixture), TS NOAA solar position + pvlib fixture parity test (< 0.05°).
+
+## Checkpoint 3 — 2026-12-07 (Day 4, partial: pipeline fixes + web foundations; no UI yet)
+
+### Done
+
+- **Engine fix: UTM meridian convergence** (`shade/engine.py` `grid_north_azimuth`, ENGINE_VERSION 0.3.0). The sweep used true-north sun azimuth on the UTM grid; at Dhaka grid north is rotated ~1.06° (≈ 3 m at the tip of a 165 m shadow). Test: `test_grid_convergence_rotates_shadow`. Spec: SHADE_ENGINE §2.
+- **Pipeline fix: sun table hours were 1970** (ENGINE_VERSION 0.3.1). pandas 3 `asi8` is µs; `sun.npz` now stores `hours_s`. Before the fix **all monthly energy landed in January** and `dni_extra` was constant (annual totals were nearly unaffected). The e2e test now checks the year round trip, per-month energy and the `dni_extra` range. Demo monthly kWh/m² now: Mar 186 peak, Jun–Aug ~103–108 (monsoon).
+- **Synthetic `demo` area** (`sources/synthetic.py`, `configs/areas/demo.yaml`, `Area.source`): a procedural Dhaka-like city in the raw ingest format with a real PVGIS TMY (clear-sky fallback offline). This is the dev substitute until EE auth. `just pipeline demo` → 2,177 buildings (612 in area), **35 s end to end** (shade 7–12 s), median 1,721 kWh/m²/yr at 22°/S, median shading loss 6.7 %.
+- **Web export contract** `shared/schemas/web_export.md` + `shared/colormaps.json`:
+  - `buildings.geojson` now holds **all buildings in the compute extent** with an `in_area` flag (the browser casts shadows from out-of-area neighbours).
+  - **Heatmap decision (open item 3):** colour-mapped RGBA **PNGs warped to the exact z15 Web Mercator tile** (`heatmap/{tile}.png`, `ground/{tile}.png`, 1024², about 1 m/px), placed with a deck.gl `BitmapLayer`. Georeferencing tested to < 1 m. Raster PMTiles later.
+  - `data/export/index.json` lists the built areas; the manifest gains `synthetic`, `centroid_latlon`, `colormaps`, `n_in_area`.
+- **`web/` scaffolded:** package.json, tsconfig, `vite.config.ts` (dev middleware serving `data/export` → `/data`, `shared/` → `/shared`), `index.html`. Deps are installed. Pre-commit runs the web typecheck + vitest.
+- **`web/src/data/bin.ts`**: roofray-bin reader. It decodes a Python-written fixture exactly (all dtypes, unicode meta, a misaligned float64 → copy).
+- **`web/src/shade/solarPosition.ts`**: NOAA + SPA refraction, plus Dhaka time helpers. **vs pvlib SPA over a year (5,032 samples): max angular separation 0.015°, |Δzenith| 0.014°, |Δaz| (z ≥ 10°) 0.038°** ✅ (< 0.05°). The criterion is clarified in SHADE_ENGINE §9.
+- **`web/src/shade/geometry.ts`**: analytic shadows (SHADE_ENGINE §8): local ENU frame, swept-prism shadow (convex hull fast path; Minkowski union for concave footprints), 500 m cap, `ShadowScene.ground()` (union − footprints, optional clip) and `.roof()` (taller neighbours at the roof height ∩ footprint, Flatbush candidates). Tested analytically: length, areas, roof overlap, clip.
+- `roofray/web_fixtures.py` writes the TS parity fixtures (committed under `web/src/__fixtures__/`, Prettier-ignored).
+- LESSONS.md: 3 new entries (grid convergence, pandas µs timestamps, azimuth tolerance).
+
+### Measured / verified
+
+| Check                                  | Result                            |
+| -------------------------------------- | --------------------------------- |
+| pytest                                 | **71 pass**                       |
+| vitest                                 | **17 pass**; `tsc --noEmit` clean |
+| Heatmap PNG placement vs known lon/lat | 0.4 px / 0.8 px (< 1 m) ✅        |
+| TS solar position vs pvlib SPA         | 0.015° max separation ✅          |
+
+### Not done yet (Day 4 remaining — resume here)
+
+1. **Benchmark `ShadowScene` on the demo buildings** (2,177 prisms) before building the worker: time `ground(sun, areaBbox)` and `roof()` for the 612 in-area roofs at alt 60/25/8°. A scratch vitest was being written (it reads `../data/export/demo/buildings.geojson`); its output didn't show yet. If ground > ~150 ms/frame, union per spatial bucket or drop the footprint difference (draw buildings on top).
+2. `web/src/data/source.ts`: `DataSource` + `StaticDataSource(VITE_DATA_BASE ?? "/data")` (index, manifest, buildings, sun, chunk).
+3. `web/src/shade/shadow.worker.ts`: init(buildings → prisms in a LocalFrame at `centroid_latlon`), frame(sun) → ground + roof polygons in lon/lat, cached per (alt, az) rounded; **sun-hours accumulation** on a 1 m ENU grid over the area bbox (pure scanline rasteriser so it's testable in node; colourise with `sunhours`).
+4. `web/src/ui/colormap.ts` (reads `shared/colormaps.json`; legend), `state/store.ts` (zustand), `map/MapView.tsx` (MapLibre + Esri World Imagery + deck.gl `MapboxOverlay` interleaved: heatmap/ground `BitmapLayer`s, extruded `GeoJsonLayer`, shadow `SolidPolygonLayer`s with roof shadows at z = h_B), 2D/3D toggle, area switcher, **SYNTHETIC badge** when `manifest.synthetic`.
+5. Simulator: date + time slider (Asia/Dhaka), **day mode** (sunrise→sunset, 5-min steps) and **year mode** (fixed time, day 1→365, quick jumps 21 Mar/21 Jun/23 Sep/21 Dec), speed, play/pause with worker back-pressure; sun arc/compass SVG; sun-hours layer (day mode = hours, year mode = days in sun at HH:MM).
+6. Run `just dev` and check it in a browser (the `run` skill / screenshots), then tick PLAN Day 4.
+
+### Open / blocked (unchanged unless noted)
+
+1. **Earth Engine auth (user action)**: `cd pipeline && uv run earthengine authenticate`, then `EE_PROJECT=<project>` in `.env`. Real areas are still unrun; use `demo` meanwhile. **Re-run any real area after auth**: ENGINE_VERSION is 0.3.1, so caches invalidate automatically.
+2. tippecanoe / GDAL CLI still missing (sudo). Not blocking: the web reads GeoJSON + PNGs.
+3. Area bboxes still to refine; `fuse.default_floors` still `TO_VERIFY`; PVGIS DNI (ERA5) review.

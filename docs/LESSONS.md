@@ -59,3 +59,18 @@ Newest last. Keep entries short.
 
 - **What:** the sweep used SPA azimuth as a grid direction. In UTM 46N at Dhaka (2.6° west of the central meridian), grid north is rotated ~1.06° from true north, so every shadow was rotated ~1° (≈ 3 m at the tip of a 165 m shadow). The unit tests passed because they used synthetic grids with no CRS.
 - **Rule:** whenever an angle crosses from a geographic frame (true north) to a projected grid, apply the meridian convergence. Tests: `test_grid_convergence_rotates_shadow`. ENGINE_VERSION 0.3.0.
+
+### 2026-12-07 — pandas 3 `asi8` is microseconds: sun table hours read back as 1970
+
+- **What:** `stage_solar` saved `sun.hours.asi8` and `load_sun` rebuilt it with `pd.DatetimeIndex(int, tz=UTC)`, which assumes ns. pandas 3 indexes are `datetime64[us]`, so every hour became 20 Jan 1970: monthly totals all landed in January, `dni_extra` was constant and `sun.bin` said 1970. Annual totals looked fine, and the unit tests built `SunTable` in memory, so nothing failed. Found while writing the web fixture (same `asi8 // 1e6` mistake).
+- **Rule:** never serialise datetimes via `asi8`/`int64` without an explicit unit: use `.as_unit("s").asi8` + `pd.to_datetime(x, unit="s", utc=True)`. Tests must cover the **disk round trip** of every intermediate (`test_pipeline_stages_end_to_end` now checks the year, per-month energy and `dni_extra` range).
+
+### 2026-12-07 — Azimuth tolerance tested where azimuth is ill-conditioned
+
+- **What:** the first TS solar test compared raw azimuth to 0.05° for "altitude > 5°"; near the zenith a 0.007° position error is 0.28° of azimuth. The spec criterion (position within 0.05°) was met everywhere.
+- **Rule:** compare directions by angular separation; compare azimuth alone only where sin z is not small.
+
+### 2026-12-07 — Unanchored `data/` in .gitignore hid `web/src/data/`
+
+- **What:** `.gitignore` had `data/`, which matches any directory named `data`, so the TS container reader was silently left out of the checkpoint commit.
+- **Rule:** anchor root-only ignores (`/data/`), and check `git status` for every new source dir before committing.

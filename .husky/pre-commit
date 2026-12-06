@@ -1,3 +1,4 @@
 export PATH="$HOME/.local/bin:$PATH"
 pnpm exec lint-staged
 pnpm run test
+if [ -f web/package.json ]; then (cd web && pnpm run typecheck && pnpm test); fi

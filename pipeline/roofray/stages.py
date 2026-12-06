@@ -189,7 +189,8 @@ def stage_solar(area: Area) -> dict:
     lat, lon = area.centroid
     sun = build_sun_table(lat, lon)
     out = stage_dir("solar", area.name)
-    np.savez(out / "sun.npz", hours=sun.hours.asi8, zenith=sun.zenith.astype(np.float32), azimuth=sun.azimuth.astype(np.float32),
+    np.savez(out / "sun.npz", hours_s=sun.hours.as_unit("s").asi8,  # explicit unit: pandas 3 asi8 is µs, not ns
+             zenith=sun.zenith.astype(np.float32), azimuth=sun.azimuth.astype(np.float32),
              patch=sun.patch, patch_vec=sun.patch_vec, patch_alt=sun.patch_alt, patch_az=sun.patch_az, dalt=sun.dalt,
              lat=lat, lon=lon)
     return {"n_patches": sun.n_patches, "dalt": sun.dalt}
@@ -199,7 +200,7 @@ def load_sun(area: Area):
     from roofray.solar.sun import SunTable
 
     z = np.load(DATA / "solar" / area.name / "sun.npz")
-    return SunTable(pd.DatetimeIndex(z["hours"], tz="UTC"), z["zenith"], z["azimuth"], z["patch"], z["patch_vec"],
+    return SunTable(pd.to_datetime(z["hours_s"], unit="s", utc=True), z["zenith"], z["azimuth"], z["patch"], z["patch_vec"],
                     z["patch_alt"], z["patch_az"], float(z["dalt"]))
 
 
