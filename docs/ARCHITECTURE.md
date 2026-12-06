@@ -1,0 +1,119 @@
+# RoofRay — Architecture
+
+## Overview
+
+```mermaid
+flowchart LR
+  subgraph Sources
+    OB3[Open Buildings v3<br/>polygons]
+    OB25[Open Buildings 2.5D<br/>2023 heights]
+    PV[PVGIS TMY]
+    FUT[(Later: drone DSM /<br/>ML height tiles)]
+  end
+
+  subgraph Pipeline["pipeline/ (Python, offline)"]
+    ING[ingest] --> FUSE[fuse → LOD1 prisms]
+    FUSE --> HT[height tiles<br/>1 m COG, UTM46N]
+    FUT -.-> HT
+    SOL[solar: sun table<br/>+ sky patches]
+    HT --> SH[shade: sweeps →<br/>bitmask + SVF]
+    SOL --> SH
+    SH --> IRR[irradiance per roof cell]
+    IRR --> EXP[export]
+  end
+
+  OB3 --> ING
+  OB25 --> ING
+  PV --> SOL
+
+  subgraph Storage["R2 (static artifacts)"]
+    BPM[buildings.pmtiles]
+    HPM[heatmap.pmtiles]
+    CH[chunks/{id}.bin]
+    ST[sun.bin]
+  end
+  EXP --> BPM & HPM & CH & ST
+
+  subgraph Web["web/ (browser)"]
+    DS[DataSource] --> MAP[Map 2D/3D]
+    DS --> ROOF[Roof analysis]
+    SP[solar position TS] --> SHV[analytic shadows<br/>worker]
+    SHV --> MAP
+    ROOF --> LAY[layout] --> EN[energy TS] --> FIN[finance]
+  end
+  Storage --> DS
+```
+
+## Principles
+
+1. **One engine, three representations** (see `SHADE_ENGINE.md`):
+   - *Bitmask visibility* (precomputed) → annual energy, exact for any tilt in the browser.
+   - *Analytic shadow polygons* (live) → slider and simulator.
+   - *Raster outputs* (precomputed) → area heatmaps.
+2. **Height tile is the geometry boundary.** Everything upstream of it is replaceable (LOD1 today, drone/ML tomorrow); everything downstream is unchanged.
+3. **Pure tile function.** `compute_tile(z, x, y, sources) -> artifacts` has no global state. Static build = run it over the 4 areas' tiles. Dynamic = run it on demand.
+4. **Heavy offline, light online.** All O(area × year) work is precomputed. The browser does O(panels × 8760) arithmetic and polygon math only.
+
+## Pipeline (`pipeline/roofray/`)
+
+| Module | Responsibility |
+|---|---|
+| `sources/` | Earth Engine exports (polygons, 2.5D raster), PVGIS client, (later) canopy, DSM readers |
+| `height/` | `HeightSource` interface: `LOD1Prisms` (now), `DSMRaster` (later). Produces height tiles |
+| `solar/` | SPA sun positions (pvlib `nrel_numpy`), sky-patch binning, sun table |
+| `shade/` | Shadow-sweep kernels (CPU numba / CUDA), horizon & SVF, bitmask packing |
+| `irradiance/` | Perez, IAM, temperature, losses; per-cell annual/monthly POA |
+| `layout_ref/` | Reference (Python) layout + energy for parity tests only |
+| `export/` | PMTiles (vector + raster), chunk writer, sun table writer |
+| `cli.py` | `roofray run <area> [--stage ...]`, content-hash caching |
+
+Backend selection: `shade.backend.get()` → CUDA if `numba.cuda.is_available()` and not overridden, else CPU parallel.
+
+## Web (`web/src/`)
+
+| Module | Responsibility |
+|---|---|
+| `data/` | `DataSource` interface; `StaticDataSource(baseUrl)` now, `ApiDataSource` later. Chunk decode to typed arrays |
+| `map/` | MapLibre + deck.gl `MapboxOverlay` (interleaved); satellite basemap; extruded buildings; 2D (pitch 0) ↔ 3D |
+| `shade/` | NOAA solar position; shadow polygon generator (Web Worker); simulator controller (day/year modes, speeds); sun-hours accumulation canvas |
+| `roof/` | Selected building state, roof cell heatmap layer, roof stats |
+| `layout/` | Usable polygon, row pitch, candidate grid, presets, edit-mode operations + undo stack |
+| `energy/` | TS port of the irradiance model over the area sun table (runs in worker) |
+| `finance/` | Cash-flow model, metrics, CO₂ |
+| `state/` | zustand store; URL ⇄ state sync |
+| `ui/` | Panels, dashboard, charts, assumptions panel |
+
+Libraries: `maplibre-gl`, `@deck.gl/*`, `pmtiles`, `@turf/*` (or `polygon-clipping` for unions), `zustand`, `comlink` (workers), a light chart lib.
+
+Basemap: Esri World Imagery or MapTiler Satellite with required attribution.
+
+## Data artifacts (served from R2)
+
+```
+/{area}/buildings.pmtiles      vector: id, height_m, height_conf, roof_area, kwh_m2_yr, shading_loss
+/{area}/heatmap.pmtiles        raster: roof annual kWh/m² (default tilt), ground annual sun-hours
+/{area}/sun.bin                hourly weather + 15-min sun positions + patch indices (shared by all buildings)
+/{area}/chunks/{id}.bin        per-building: cells, bitmasks, SVF, precomputed per-cell values
+/{area}/manifest.json          versions, bbox, tile list, patch table, stats
+/shared/assumptions.json, panels.json
+```
+
+Formats are defined in `shared/schemas/` (see `DATA_PIPELINE.md`).
+
+## Static → dynamic path
+
+| Phase | Change | UI change |
+|---|---|---|
+| 0 (now) | CLI runs `compute_tile` for 4 areas → upload to R2 | — |
+| 1 | FastAPI `GET /tile/{z}/{x}/{y}` → if artifact in R2 return URL, else enqueue job (Arq/Celery + Redis) on a GPU worker running the *same* `compute_tile`; client polls job status | `ApiDataSource` swapped in; "computing area…" state |
+| 2 | PostGIS for buildings, user accounts, saved designs, user height corrections (which invalidate tile cache keys) | Save/load designs |
+| 3 | WebGPU port of the sweep kernel for in-browser compute of small areas | Optional |
+| 4 | `DSMRaster` / ML height source per tile, chosen by best available `source` + confidence | None — same contract |
+
+Cache key: `sha256(height_tile_hash, weather_hash, engine_version, patch_config)`.
+
+## Deployment
+
+- `web/` → Cloudflare Pages.
+- Data → R2 bucket behind a custom domain, CORS for the Pages origin, HTTP range requests (needed by PMTiles), `Content-Encoding: br` for chunks.
+- `just deploy` uploads only changed artifacts (hash manifest).

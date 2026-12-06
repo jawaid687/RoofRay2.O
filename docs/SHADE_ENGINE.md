@@ -1,0 +1,153 @@
+# RoofRay — Shade & Irradiance Engine
+
+**Principle:** every shadow and irradiance value is derived from (a) a height field and (b) the sun's position from astronomical equations. Rendering never computes shade.
+
+## 1. Inputs
+
+- **Height tile** `H[i,j]` — height above ground (m) on a 1 m grid, EPSG:32646. Plus `B[i,j]` building id (0 = ground). Tile = z15 Web Mercator tile bounds projected to UTM + **300 m buffer** (so shadows from buildings outside the tile are captured; a 100 m tower at 18° altitude casts ~300 m).
+- **Sun table** — for each TMY hour, 4 sub-samples (15 min): zenith, azimuth (SPA, `pvlib.solarposition.get_solarposition(method="nrel_numpy")`), plus GHI, DNI, DHI, air temp, wind from PVGIS.
+- **Evaluation height** — roof cells are evaluated at `H + z_eval` with `z_eval = 0.5 m` (approximate panel mid-height on a rack). Ground cells at `z_eval = 0`.
+
+## 2. Solar geometry
+
+Sun direction unit vector (ENU, azimuth A clockwise from north, altitude α):
+
+```
+s = ( sin A · cos α,  cos A · cos α,  sin α )
+```
+
+Horizontal direction toward sun `u = (sin A, cos A)`. Shadow on flat ground from height h has length `L = h / tan α`, pointing along `−u`.
+
+TMY timestamp convention: verify PVGIS `time(UTC)` stamps; treat each hourly value as the mean over its hour and sample the sun at `hh:07:30, :22:30, :37:30, :52:30` of that interval.
+
+## 3. Sky-patch binning
+
+Storing visibility for all ~17,500 daylight 15-min samples per cell is too large. The sun only occupies a band of the sky, so:
+
+1. Compute all daylight sub-samples (α > 0) for the TMY year.
+2. Bin into equal-area-ish patches: altitude bins of `Δα` (default 2°); azimuth bins of `Δα / cos(α_center)` (capped). Keep only patches the sun actually visits (≈ 1,000–1,500 for Dhaka at 2°).
+3. Each sub-sample stores its `patch_id`; visibility is evaluated at the patch's **mean sun vector**.
+
+`Δα` is a config value. **Acceptance:** annual beam irradiance per cell, binned vs unbinned (exact per-sample sweep) on a reference tile, differs by < 1 %.
+
+## 4. Shadow sweep (beam visibility)
+
+For one sun direction, a cell p at height `z_p = H(p) + z_eval` is shaded iff
+
+```
+∃ d > 0 :  H(p + d·u) > z_p + d · tan α
+```
+
+O(N) line sweep per direction:
+
+```
+for each line ℓ parallel to u (enumerated by DDA across the grid, sun-side first):
+    S = -inf                      # running "shadow surface" height at current position
+    for k along ℓ moving away from the sun, step Δ (≈ 1 m, along-line):
+        S = max(S, H[prev]) - Δ · tan α
+        shaded[k] = S > H[k] + z_eval[k] + ε     # ε = 0.05 m
+```
+
+Implementation notes:
+- Lines are sampled with bilinear (or nearest) lookups at sub-cell positions so arbitrary azimuths stay exact to within half a cell. Use a rotated-line DDA; each line is independent → **one CUDA thread per line**, `prange` over lines on CPU.
+- Only roof cells' results are packed into bitmasks; ground results feed the ground sun-hours raster.
+- Bitmask layout: `uint32[n_cells, ceil(n_patches/32)]`, bit = 1 → sunlit.
+- Cost: `n_patches × N_cells` ≈ 1,200 × 3.2 M ≈ 4 × 10⁹ cell-steps per tile — seconds on the 3060 Ti, minutes on 8 CPU cores.
+- Self-shading by the same LOD1 flat roof is impossible (flat top); ε prevents numerical self-hits.
+
+## 5. Horizon and sky-view factor (diffuse)
+
+For each roof cell, horizon angle in `N_dir = 32` azimuths up to `R = 300 m`:
+
+```
+γ_i = max_d  atan( (H(p + d·u_i) − z_p) / d ),  clamped ≥ 0
+```
+
+Sky-view factor of a horizontal surface:
+
+```
+SVF_h = 1 − (1/N_dir) Σ sin²(γ_i)
+```
+
+Tilted panel (tilt β) approximation used in both Python and TS:
+
+```
+SVF_β = SVF_h · (1 + cos β) / 2
+```
+
+Store `SVF_h` as uint8 (×255) per cell.
+
+## 6. Plane-of-array irradiance (per cell, per sub-sample)
+
+For a panel with tilt β, azimuth A_p, AOI from `cos θ = cos z·cos β + sin z·sin β·cos(A − A_p)`:
+
+- **Beam:** `E_b = DNI · max(cos θ, 0) · v` where `v ∈ {0,1}` is the bitmask bit for the sub-sample's patch. Hourly `v̄` = mean of the 4 sub-samples.
+- **Diffuse (Perez 1990, `allsitescomposite1990` coefficients),** components split:
+  - isotropic `E_iso` → × `SVF_β`
+  - circumsolar `E_cs` → × `v̄` (shaded together with beam)
+  - horizon band `E_hz` → × `SVF_h`
+- **Ground reflected:** `E_g = GHI · ρ · (1 − cos β)/2`, roof albedo ρ from assumptions (default 0.25; bifacial uses rear gain factor instead).
+- **IAM:** ASHRAE `1 − b0 (1/cos θ − 1)`, b0 = 0.05, applied to beam + circumsolar.
+
+`POA = E_b·IAM + E_cs·IAM + E_iso + E_hz + E_g`
+
+Python uses `pvlib.irradiance.perez(..., return_components=True)`; TS ports the same equations and coefficient table. Parity test required.
+
+## 7. Temperature and DC/AC power
+
+- Cell temp, Faiman: `T_c = T_a + POA / (U0 + U1 · ws)`, U0 = 25.0, U1 = 6.84.
+- DC: `P_dc = P_stc · (POA_eff/1000) · (1 + γ_P (T_c − 25))`.
+- Losses (assumptions.json, PVWatts-style, multiplicative): soiling (Dhaka dust, default 5 %), wiring 2 %, mismatch 2 %, connections 0.5 %, nameplate 1 %, LID 1.5 % (poly only), availability 1 %.
+- Inverter: η = 96.5 %, AC clip at inverter rating (DC/AC ratio default 1.15).
+- Bifacial: `P_dc × (1 + bifacial_gain)`, gain from assumptions (default 0.05 on bright concrete).
+- Degradation per panel type (year-on-year, in finance model).
+
+Hourly energy = mean over the 4 sub-samples × 1 h.
+
+## 8. Analytic shadow polygons (live views)
+
+LOD1 prisms make exact vector shadows cheap. For building A (footprint F_A, height h_A), sun (A, α), and a receiving plane at height z < h_A:
+
+```
+offset v = −u · (h_A − z) / tan α
+shadow_A(z) = F_A ∪ (F_A + v) ∪ ⋃_edges quad(e, e + v)        # swept prism
+```
+
+- **Ground layer:** `⋃_A shadow_A(0)` minus all footprints.
+- **Roof layer** (building B): `⋃_{A: h_A > h_B} shadow_A(h_B) ∩ F_B`, candidate A from a spatial index (Flatbush) within `(h_max − h_B)/tan α`.
+- Computed in a Web Worker with `polygon-clipping`; cache per (sun position) frame; downsample to every 5 min during playback.
+- For α < 2°, cap shadow length at 500 m and show "sun near horizon".
+
+**Sun-hours accumulation layer:** during day/year playback, rasterize each frame's lit area (inverse of shadow) into an offscreen canvas at 1 m (UTM-aligned) with additive blend weighted by Δt; display as a colour ramp. This is exact geometry, just integrated per frame.
+
+**Year mode:** fixed local time, step day-of-year 1→365; quick jumps to 21 Mar, 21 Jun, 23 Sep, 21 Dec.
+
+## 9. Solar position in the browser
+
+NOAA/Meeus algorithm (equation of time, declination, hour angle, refraction correction). Accuracy target: within 0.05° of pvlib SPA over the year for Dhaka (23.8°N, 90.4°E). Unit-tested against a fixture exported from Python.
+
+## 10. Per-cell precomputed outputs
+
+- `kwh_m2_yr_default`: annual POA at default tilt (22°, south) — heatmap value.
+- `kwh_m2_yr_horiz`: annual POA horizontal.
+- `shading_loss`: `1 − POA_shaded / POA_unshaded` at default tilt.
+- Monthly POA (12 values) at default tilt.
+
+These are for display. Energy for an actual layout is recomputed exactly in the browser from bitmasks + SVF + sun table for the chosen tilt/azimuth.
+
+## 11. Validation (tests)
+
+| Test | Criterion |
+|---|---|
+| Shadow length, single box, known date/time | within 1 cell of `h / tan α` |
+| Sweep CPU vs CUDA | identical bitmasks |
+| Patch binning vs exact | annual beam < 1 % |
+| TS solar position vs pvlib | < 0.05° |
+| TS energy vs Python energy | annual < 0.5 % |
+| (Later) unshaded roof vs PVGIS PVcalc | < 3 % |
+
+## 12. Extension points
+
+- **Trees:** canopy height raster merged into the height field as a separate "semi-opaque" layer; sweep tracks opaque and canopy separately, beam transmittance τ (default 0.3) applied when only canopy blocks.
+- **DSM / ML heights:** replace `LOD1Prisms` with `DSMRaster`; roof cells defined from a roof mask (building segmentation) instead of footprint id. Engine unchanged.
+- **Terrain:** add DEM to `H` and use nDSM for "roof" classification.
