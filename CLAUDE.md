@@ -7,6 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Rooftop solar potential + physically-computed shade platform for Bangladesh (Dhaka pilot: Dhanmondi, Mirpur, Gulshan, Uttara). Hackathon project, 7-day build. Primary user: building owners.
 
 Read before working (start with `docs/PROGRESS.md` — current checkpoint and next steps — then `docs/LESSONS.md` — past mistakes and the rules that prevent them):
+
 - `docs/PLAN.md` — scope, 7-day checklist, backlog (what is in / out)
 - `docs/ARCHITECTURE.md` — system shape, data flow, static → dynamic path
 - `docs/SHADE_ENGINE.md` — the math. Source of truth for all solar/shade/irradiance formulas
@@ -53,6 +54,8 @@ just build / just deploy   # Cloudflare Pages (app) + R2 (data; deploy not imple
 just bench                 # shade engine benchmark (python -m roofray.bench)
 ```
 
+Pre-commit hook (Husky, root `package.json`): Prettier on staged files (`.prettierignore` keeps `shared/assumptions.json`/`panels.json` hand-aligned), then the full pytest suite (~30 s). When `web/` exists, add its typecheck/test to `.husky/pre-commit`.
+
 `just` loads `.env` from the repo root (e.g. `EE_PROJECT`) and puts `~/.local/bin` (uv, just, pnpm) on PATH.
 
 Direct / narrower invocations (run from `pipeline/`):
@@ -81,6 +84,7 @@ uv sync --extra ee                                   # Earth Engine deps are an 
 ## Hardware (checked 2026-12-07)
 
 Current dev/build machine:
+
 - **CPU:** AMD Ryzen 7 5700X, 8 cores / 16 threads, up to 4.67 GHz → numba `prange` uses 16 threads.
 - **RAM:** 15 GiB + 4 GiB swap → stream tiles; never load a whole area's rasters at once.
 - **GPU:** **AMD Radeon RX 6600 (Navi 23, RDNA2, 8 GB)**. Vulkan 1.4 via Mesa RADV works. **No CUDA, no ROCm installed.** The numba-cuda path in the docs does not run here (GPU backend: see open question below).
@@ -91,6 +95,7 @@ Current dev/build machine:
 - **Still missing:** tippecanoe, GDAL CLI (needed for Day 3 export; need sudo/apt), Earth Engine auth.
 
 Rules:
+
 - The CPU fallback path must always work.
 - Select the backend automatically; `ROOFRAY_BACKEND=gpu|cpu` overrides.
 - Python 3.14 is the system Python, but the project pins **3.12** via uv (geospatial/numba wheels).

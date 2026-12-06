@@ -10,6 +10,7 @@ default:
 
 # uv sync (pipeline) + pnpm install (web)
 setup:
+    pnpm install
     cd pipeline && uv sync --extra ee
     if [ -f web/package.json ]; then cd web && pnpm install; fi
 
