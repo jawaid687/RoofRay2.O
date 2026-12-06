@@ -39,3 +39,18 @@ Newest last. Keep entries short.
 
 - **What:** `sun.bin` documented `airmass` as a Perez input at the hour-mean sun, but the Python model used per-sub-sample airmass. The spec also said `E_iso × SVF_β`, while the code (correctly) used `× SVF_h` because pvlib's `E_iso` already contains `(1+cos β)/2`. A TS port that followed the spec would have broken the 0.5 % parity test.
 - **Rule:** when the implementation refines a formula, update the spec text itself (schema first, CLAUDE.md rule 3), not just an appended note.
+
+### 2026-12-07 — Undeclared stage input, again (shade read buildings.parquet)
+
+- **What:** the same mistake as the export entry: `stage_shade` read `fuse/buildings.parquet` (for `in_area`/`tile_key`) but `_inputs("shade")` didn't list it. A per-stage habit wasn't enough.
+- **Rule:** after adding or editing any stage, run `grep -n 'DATA /' pipeline/roofray/stages.py` and check every path in that stage's body against `_inputs()`. Each stage that reads another stage's output gets a "re-runs when only X changes" test.
+
+### 2026-12-07 — Logic changed without an ENGINE_VERSION bump
+
+- **What:** the sliver rule and the ground-raster masking changed outputs with identical inputs, so cached stages would have served old results.
+- **Rule:** any commit that changes what a stage computes for the same inputs bumps `ENGINE_VERSION` in the same commit.
+
+### 2026-12-07 — Spec acceptance silently weakened in a test
+
+- **What:** SHADE_ENGINE §3 said "per cell < 1 %". The test asserted only total and p95 (max was 6.3 %), and PROGRESS reported only p95.
+- **Rule:** if a test can't meet the spec's criterion as written, change the spec text with the measured reason in the same commit. Never weaken it only in the test.

@@ -35,6 +35,10 @@ The checkpoint to resume from. **Next session: read this file first, then contin
 
 ### Decisions taken (update other docs if kept)
 
+- (Recorded after the full code review.) **No `compute_tile()` yet:** the stages loop over tiles inside area-level stages, and caching is per (area, stage), not per tile hash as ARCHITECTURE.md describes. That's fine for 4 static areas. Extract `compute_tile(z, x, y)` when the dynamic/on-demand path starts.
+- **Presence is band 2 of `raw/height_2023.tif`**, not a separate `presence_2023.tif` (one EE download, same grid).
+- **Fuse QA MAE is not in the manifest yet:** it needs a human to fill `observed_floors` in `qa_floor_check.csv` first.
+
 - Solar intermediate is `data/solar/<area>/sun.npz`, not `sun_table.parquet` / `patches.parquet` as `DATA_PIPELINE.md` says.
 - Shade outputs are computed only for roof cells of buildings with `in_area` and `tile_key == tile` (not the whole core window).
 - Height raster ingest is at a 1 m UTM grid via `computePixels` in 1024² blocks over the union of tile grids.
@@ -88,7 +92,7 @@ The checkpoint to resume from. **Next session: read this file first, then contin
 1. **Earth Engine auth (user action)** — still not done: `cd pipeline && uv run earthengine authenticate`, then put `EE_PROJECT=<cloud project>` in `.env` at the repo root. No real area has been run yet.
 2. **tippecanoe** (needs sudo: `sudo apt install tippecanoe` or build from source). Without it, `buildings.pmtiles` is skipped and the manifest says so.
 3. **Heatmap raster PMTiles** not implemented: the COGs are in UTM. Options: add `rio-pmtiles` + Pillow (reproject to 3857, colour-map, WebP), or render the heatmap client-side from chunks. Decide on Day 4.
-4. Area bboxes still need refining from the map. `fuse.default_floors` is still `TO_VERIFY` (null), so `fuse` raises if a building has no height pixels.
+4. Area bboxes still need refining from the map. `fuse.default_floors` = 4 is a placeholder still marked `TO_VERIFY` (`A()` only raises on null, so `fuse` uses it silently for buildings with no height pixels; source it before the demo).
 5. PVGIS DNI looked high (ERA5 bias). Review it when the real run happens (manifest records `pvgis_db`).
 
 ### Next steps (resume here)

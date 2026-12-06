@@ -66,6 +66,7 @@
   "fuse.erode": {"value": 1.0, "unit": "m", "source": "docs/DATA_PIPELINE.md §2", "retrieved": "2026-12-07"},
   "fuse.presence_min": {"value": 0.5, "unit": "-", "source": "docs/DATA_PIPELINE.md §2", "retrieved": "2026-12-07"},
   "fuse.height_clamp": {"value": [3, 200], "unit": "m", "source": "docs/DATA_PIPELINE.md §2", "retrieved": "2026-12-07"},
+  "fuse.conf_full_px": {"value": 25, "unit": "pixels", "source": "RoofRay heuristic: height_conf pixel-count term saturates at 25 sampled 1 m pixels (≈ 5 × 5 m eroded roof); DATA_PIPELINE.md §2 height_conf", "retrieved": "2026-12-07"},
   "fuse.floor_height": {"value": 3.0, "unit": "m", "source": "docs/DATA_PIPELINE.md §2", "retrieved": "2026-12-07"},
   "fuse.default_floors": {"value": 4, "unit": "floors", "source": "TO_VERIFY: typical Dhaka residential; used only when no height pixels", "retrieved": null, "status": "TO_VERIFY"}
 }

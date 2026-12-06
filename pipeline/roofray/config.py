@@ -20,7 +20,7 @@ SHARED = REPO / "shared"
 DATA = REPO / "data"
 AREAS_DIR = PIPELINE / "configs" / "areas"
 
-ENGINE_VERSION = "0.1.0"
+ENGINE_VERSION = "0.2.0"  # 0.2.0: ground sun-hours excludes roofs; usable roof sliver rule
 AREAS = ("dhanmondi", "mirpur", "gulshan", "uttara")
 
 

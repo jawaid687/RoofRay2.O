@@ -109,4 +109,4 @@ Rules:
 - Solar position: TS implementation within 0.05° of pvlib SPA.
 - Shadow length: engine vs `h / tan(alt)` within 1 cell.
 - **Energy parity**: TS energy model vs Python (pvlib) for the same cell/tilt within 0.5 % annual.
-- Patch binning: binned vs unbinned annual beam within 1 % on the reference tile.
+- Patch binning: binned vs unbinned annual beam on the reference tile: total < 1 %, per-cell p95 < 1 % (max < 10 %; shadow-edge cells, see `SHADE_ENGINE.md §3`).

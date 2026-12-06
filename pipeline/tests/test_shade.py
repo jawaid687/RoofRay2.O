@@ -140,6 +140,7 @@ def test_patch_binning_vs_exact_annual_beam():
           f"p95={np.percentile(cell_err, 95):.4%} max={cell_err.max():.4%}")
     assert total_err < 0.01
     assert np.percentile(cell_err, 95) < 0.01
+    assert cell_err.max() < 0.10  # shadow-edge cells only (SHADE_ENGINE.md §3 acceptance)
 
 
 def test_sun_table_sanity():

@@ -82,7 +82,9 @@ def test_pipeline_stages_end_to_end(env):
     assert z["svf_h"][cell_h == 12].mean() < z["svf_h"][cell_h == 9].mean()
     with rasterio.open(tiles[0] / "ground_sunhours.tif") as d:
         gs = d.read(1)
-    assert 4000 < np.percentile(gs, 50) < 4500  # open ground: ~all daylight hours
+    assert 4000 < np.nanpercentile(gs, 50) < 4500  # open ground: ~all daylight hours
+    r0, c0 = meta["core_px"][:2]
+    assert np.isnan(gs[z["cell_r"] - r0, z["cell_c"] - c0]).all()  # roofs are nodata in the ground layer
 
     # irradiance: shaded house loses energy vs the lone house; per-building summary written
     irr = np.load(data / "irradiance" / a.name / tiles[0].name / "cells_irr.npz")
@@ -137,3 +139,21 @@ def test_export_reruns_when_only_height_meta_changes(env):
     meta.write_text(meta.read_text() + "\n")
     stages.run_stage("export", a)
     assert man.stat().st_mtime_ns != t0  # re-ran
+
+
+def test_shade_reruns_when_only_buildings_change(env):
+    """stage_shade reads buildings.parquet (in_area / tile_key) — it must be a declared input."""
+    a, data = env
+    _write_raw(a, data)
+    for s in ["fuse", "height", "solar", "shade"]:
+        stages.run_stage(s, a)
+    cells = next((data / "shade" / a.name).glob("*/cells.npz"))
+    t0 = cells.stat().st_mtime_ns
+    n0 = np.load(cells)["vis"].shape[0]
+    p = data / "fuse" / a.name / "buildings.parquet"
+    b = gpd.read_parquet(p)
+    b.loc[b["height_m"].round() == 9, "in_area"] = False  # drop the lone house from the area only
+    b.to_parquet(p)
+    stages.run_stage("shade", a)
+    assert cells.stat().st_mtime_ns != t0
+    assert np.load(cells)["vis"].shape[0] < n0  # lone house's roof cells no longer computed

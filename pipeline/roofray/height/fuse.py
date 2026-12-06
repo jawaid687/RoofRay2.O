@@ -20,7 +20,6 @@ from roofray.tiles import lonlat_to_tile, tile_key
 log = logging.getLogger(__name__)
 
 HEIGHT_SRC = "ob25d_2023"
-CONF_FULL_PX = 25
 
 
 def stable_id(lon: float, lat: float) -> str:
@@ -71,7 +70,7 @@ def fuse(
     no_px = cnt == 0
     h = np.where(no_px, fallback, np.clip(np.nan_to_num(med), lo, hi))
     conf = np.where(
-        no_px, 0.0, np.minimum(1.0, cnt / CONF_FULL_PX) * np.clip(1 - np.nan_to_num(iqr) / np.maximum(h, 1e-6), 0, 1)
+        no_px, 0.0, np.minimum(1.0, cnt / A("fuse.conf_full_px")) * np.clip(1 - np.nan_to_num(iqr) / np.maximum(h, 1e-6), 0, 1)
     )
 
     c4326 = g.geometry.centroid.to_crs(4326)

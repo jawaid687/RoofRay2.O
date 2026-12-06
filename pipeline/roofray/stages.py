@@ -46,7 +46,8 @@ def _inputs(stage: str, area: Area) -> list[Path]:
         "fuse": [raw / "polygons.parquet", raw / "height_2023.tif"],
         "height": [DATA / "fuse" / area.name / "buildings.parquet"],
         "solar": [raw / "tmy.parquet"],
-        "shade": sorted((DATA / "height" / area.name).glob("*/*")) + [DATA / "solar" / area.name / "sun.npz"],
+        "shade": sorted((DATA / "height" / area.name).glob("*/*"))
+        + [DATA / "solar" / area.name / "sun.npz", DATA / "fuse" / area.name / "buildings.parquet"],
         "irradiance": sorted((DATA / "shade" / area.name).glob("*/cells.npz"))
         + sorted((DATA / "height" / area.name).glob("*/meta.json"))
         + [DATA / "solar" / area.name / "sun.npz", raw / "tmy.parquet"],
@@ -134,6 +135,7 @@ def stage_ingest(area: Area) -> dict:
 
 
 def stage_fuse(area: Area) -> dict:
+    from roofray.config import A
     from roofray.height.fuse import fuse
 
     raw = DATA / "raw" / area.name
@@ -149,7 +151,7 @@ def stage_fuse(area: Area) -> dict:
     sample = b[b["in_area"]].sample(min(20, int(b["in_area"].sum())), random_state=0)
     c = sample.geometry.centroid.to_crs(4326)
     pd.DataFrame({"id": sample["id"], "lon": c.x.round(6), "lat": c.y.round(6), "height_m": sample["height_m"].round(1),
-                  "est_floors": (sample["height_m"] / 3.0).round(1), "observed_floors": ""}).to_csv(
+                  "est_floors": (sample["height_m"] / A("fuse.floor_height")).round(1), "observed_floors": ""}).to_csv(
         out / "qa_floor_check.csv", index=False)
     hist, edges = np.histogram(b["height_m"], bins=[0, 6, 9, 12, 15, 21, 30, 45, 60, 100, 200])
     return {"buildings": len(b), "in_area": int(b["in_area"].sum()), "no_pixels": int((b["height_flag"] == "no_pixels").sum()),
@@ -213,7 +215,7 @@ def stage_shade(area: Area) -> dict:
         g = ht.grid
         r0, c0, r1, c1 = g.core_px
         with rasterio.open(out / "ground_sunhours.tif", "w", driver="COG", width=c1 - c0, height=r1 - r0, count=1,
-                           dtype="float32", crs=f"EPSG:{g.epsg}", compress="DEFLATE", predictor=3,
+                           dtype="float32", crs=f"EPSG:{g.epsg}", compress="DEFLATE", predictor=3, nodata=np.nan,
                            transform=rasterio.transform.Affine(1, 0, g.x0 + c0, 0, -1, g.y_top - r0)) as d:
             d.write(res.ground_sun_hours, 1)
         timings[k] = res.timings
@@ -350,7 +352,7 @@ def stage_export(area: Area) -> dict:
         "files": {"sun": "sun.bin", "chunks": "chunks/{id}.bin", "buildings": "buildings.geojson",
                   "heatmap": "heatmap/{tile}.tif", "ground": "ground/{tile}.tif", "pmtiles": pmtiles},
         "legend": {"kwh_m2_yr": [round(float(np.percentile(kwh, 2)), 1), round(float(np.percentile(kwh, 98)), 1)],
-                   "ground_sun_hours": [round(float(np.percentile(gsh, 2)), 1), round(float(np.percentile(gsh, 98)), 1)]},
+                   "ground_sun_hours": [round(float(np.nanpercentile(gsh, 2)), 1), round(float(np.nanpercentile(gsh, 98)), 1)]},
         "panel_default": {"tilt": A("panel.default_tilt"), "azimuth": A("panel.default_azimuth")},
         "assumptions_sha256": hashlib.sha256((SHARED / "assumptions.json").read_bytes()).hexdigest(),
         "sources": {"tmy": tmy_meta.get("source"), "pvgis_db": sun_meta["pvgis_db"],

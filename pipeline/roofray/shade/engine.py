@@ -37,7 +37,7 @@ class ShadeResult:
     cell_c: np.ndarray  # int32[n_cells]
     vis: np.ndarray  # uint32[n_cells, words]
     svf_h: np.ndarray  # float32[n_cells]
-    ground_sun_hours: np.ndarray  # float32[core_rows, core_cols], annual hours of direct sun at ground (z=0)
+    ground_sun_hours: np.ndarray  # float32[core_rows, core_cols], annual hours of direct sun at ground (z=0); NaN on building cells
     n_patches: int
     timings: dict
 
@@ -93,6 +93,7 @@ def compute_shade(
         sweep_lit(H, Z, math.tan(alt), math.sin(az), math.cos(az), eps, lit)
         pack_bits(lit, cell_r, cell_c, vis, p)
         accumulate_lit(lit, ground, np.float32(hours[p]), r0, c0)
+    ground[bid[r0:r1, c0:c1] > 0] = np.nan  # ground layer only (SHADE_ENGINE.md §4): roofs are nodata
     t_sweep = time.perf_counter() - t0
 
     t0 = time.perf_counter()
