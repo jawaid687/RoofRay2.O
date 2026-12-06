@@ -5,6 +5,7 @@ import {
   LocalFrame,
   makePrism,
   MAX_SHADOW_M,
+  nearHorizon,
   polygonArea,
   prismShadow,
   ShadowScene,
@@ -68,7 +69,7 @@ describe("shadow of one prism", () => {
     const sun = { altitude: 30, azimuth: 135 };
     const h = 20;
     const b = makePrism("a", h, sq(-0.5, -0.5, 1));
-    const mp = prismShadow(b, h, shadowStep(sun)!);
+    const mp = prismShadow(b, h, sun, shadowStep(sun)!);
     const L = h / Math.tan((30 * Math.PI) / 180);
     const e = extent(mp);
     // shadow goes north-west: tip at (−L sin135°, −L cos135°) = (−L/√2, +L/√2), ± half the footprint
@@ -90,18 +91,29 @@ describe("shadow of one prism", () => {
     ];
     const b = makePrism("l", 10, L);
     expect(b.convex).toBe(false);
-    const mp = prismShadow(b, 10, shadowStep({ altitude: 45, azimuth: 180 })!);
+    const sun = { altitude: 45, azimuth: 180 };
+    const mp = prismShadow(b, 10, sun, shadowStep(sun)!);
     // Minkowski sum of L with the segment [0, (0,10)] (the prism blocks along the whole sweep):
     // column x∈[0,4] spans y 0..20 (80); the arm x∈[4,10], y 0..4 sweeps to y 0..14 (84)
     expect(polygonArea(mp)).toBeCloseTo(80 + 84, 6);
   });
 
-  it("caps the length near the horizon and is empty at night", () => {
+  it("caps the length only near the horizon (α < 2°) and is empty at night", () => {
     const b = makePrism("t", 100, sq(0, 0, 1));
-    const e = extent(
-      prismShadow(b, 100, shadowStep({ altitude: 0.5, azimuth: 90 })!)
+    const low = { altitude: 0.5, azimuth: 90 };
+    expect(nearHorizon(low)).toBe(true);
+    expect(-extent(prismShadow(b, 100, low, shadowStep(low)!)).x0).toBeCloseTo(
+      MAX_SHADOW_M,
+      6
     );
-    expect(-e.x0).toBeCloseTo(MAX_SHADOW_M, 6);
+    // α = 7°: an 814 m shadow must NOT be truncated
+    const sun7 = { altitude: 7, azimuth: 90 };
+    expect(nearHorizon(sun7)).toBe(false);
+    const L7 = 100 / Math.tan((7 * Math.PI) / 180);
+    expect(L7).toBeGreaterThan(MAX_SHADOW_M);
+    expect(
+      -extent(prismShadow(b, 100, sun7, shadowStep(sun7)!)).x0
+    ).toBeCloseTo(L7, 6);
     expect(shadowStep({ altitude: -1, azimuth: 90 })).toBeNull();
   });
 });
@@ -123,6 +135,13 @@ describe("scene layers", () => {
     // tower at the house roof plane (dh = 30): shadow y 0..40 → overlaps house y 20..40 = 200 m²
     expect(polygonArea(scene.roof(1, sun))).toBeCloseTo(200, 6);
     expect(scene.roof(0, sun)).toEqual([]); // tallest building is never shaded
+  });
+
+  it("long shadows above 2° reach a far clip box (search reach not capped)", () => {
+    const tall = new ShadowScene([makePrism("t", 100, sq(0, 0, 10))]);
+    // α = 7°, sun due south → shadow to y ≈ 10 + 814; clip box 700..710 m north
+    const g = tall.ground({ altitude: 7, azimuth: 180 }, [0, 700, 10, 710]);
+    expect(polygonArea(g)).toBeCloseTo(100, 6);
   });
 
   it("clipped ground layer only uses occluders that can reach the clip box", () => {

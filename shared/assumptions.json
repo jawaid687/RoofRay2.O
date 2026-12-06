@@ -13,6 +13,12 @@
   "engine.horizon_dirs": {"value": 32, "unit": "count", "source": "docs/SHADE_ENGINE.md §5", "retrieved": "2026-12-07"},
   "engine.horizon_radius": {"value": 300, "unit": "m", "source": "docs/SHADE_ENGINE.md §5 (100 m tower at 18° alt casts ~300 m)", "retrieved": "2026-12-07"},
   "engine.min_sun_alt": {"value": 0.0, "unit": "deg", "source": "docs/SHADE_ENGINE.md §3 (daylight = altitude > 0)", "retrieved": "2026-12-07"},
+  "shadow.cap_below_alt": {"value": 2.0, "unit": "deg", "source": "docs/SHADE_ENGINE.md §8 (live analytic shadows: below this altitude the length is capped)", "retrieved": "2026-12-07"},
+  "shadow.max_length": {"value": 500, "unit": "m", "source": "docs/SHADE_ENGINE.md §8 (cap applied only below shadow.cap_below_alt)", "retrieved": "2026-12-07"},
+  "solar.refraction_pressure": {"value": 1013.25, "unit": "hPa", "source": "pvlib solarposition (nrel_numpy) default pressure 101325 Pa; TS must match for parity (SHADE_ENGINE.md §9)", "retrieved": "2026-12-07"},
+  "solar.refraction_temp": {"value": 12, "unit": "degC", "source": "pvlib solarposition (nrel_numpy) default temperature; TS must match for parity (SHADE_ENGINE.md §9)", "retrieved": "2026-12-07"},
+  "synthetic.fallback_temp_air": {"value": 27.0, "unit": "degC", "source": "demo area only, offline clear-sky TMY: approx. Dhaka annual mean air temperature (BMD climate normals ~26 °C); not used for real areas", "retrieved": "2026-12-07"},
+  "synthetic.fallback_wind": {"value": 1.5, "unit": "m/s", "source": "demo area only, offline clear-sky TMY: typical Dhaka 10 m mean wind (low); not used for real areas", "retrieved": "2026-12-07"},
 
   "panel.default_tilt": {"value": 22, "unit": "deg", "source": "docs/SHADE_ENGINE.md §10 / PLAN.md (≈ latitude 23.8°N, slightly flattened)", "retrieved": "2026-12-07"},
   "panel.default_azimuth": {"value": 180, "unit": "deg", "source": "south-facing, northern hemisphere", "retrieved": "2026-12-07"},

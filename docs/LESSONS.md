@@ -74,3 +74,8 @@ Newest last. Keep entries short.
 
 - **What:** `.gitignore` had `data/`, which matches any directory named `data`, so the TS container reader was silently left out of the checkpoint commit.
 - **Rule:** anchor root-only ignores (`/data/`), and check `git status` for every new source dir before committing.
+
+### 2026-12-07 — Code review: spec condition dropped, output change without version bump, unsourced constants
+
+- **What:** (1) the browser shadow cap (`MAX_SHADOW_M`) applied at every altitude, but §8 says "for α < 2°"; the test only checked 0.5°, so 500+ m shadows at 3–8° were silently truncated. (2) The export output changed (all-extent GeoJSON, PNGs) without an ENGINE_VERSION bump. (3) `stage_export` wrote `index.json` from other areas' manifests (undeclared inputs). (4) Weather fallback values and refraction constants were hard-coded instead of being in `assumptions.json`. (5) TS rounding used `Math.round` where numpy rounds half to even, and value 50 of [0, 100] hits exactly .5.
+- **Rule:** when a spec rule has a condition ("for α < 2°"), test both sides of it. Aggregates over several areas run outside cached stages. TS ports of numeric code need a parity fixture including tie and boundary values.

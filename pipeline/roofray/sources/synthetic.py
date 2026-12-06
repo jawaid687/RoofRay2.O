@@ -34,6 +34,7 @@ PLOT_D = (18.0, 30.0)  # depth (two rows of plots per block)
 SETBACK = (1.0, 3.0)
 FLOOR_MIX = ((2, 3, 0.18), (4, 6, 0.27), (6, 10, 0.45), (14, 22, 0.10))  # (min, max, probability)
 HEIGHT_NOISE_M = 0.6  # per-pixel σ, like a real DSM-derived height raster
+PARAPET_M = (0.3, 1.5)  # added to floors × floor height
 
 
 def city_polygons(x0: float, y0: float, x1: float, y1: float, seed: int = 7, rot_deg: float = 12.0) -> gpd.GeoDataFrame:
@@ -54,14 +55,14 @@ def city_polygons(x0: float, y0: float, x1: float, y1: float, seed: int = 7, rot
                 px = bx
                 while px < bx + bw - PLOT_W[0]:
                     pw = min(rng.uniform(*PLOT_W), bx + bw - px)
-                    pd_ = min(rng.uniform(*PLOT_D), bh / 2)
+                    depth = min(rng.uniform(*PLOT_D), bh / 2)
                     s = rng.uniform(*SETBACK, size=4)
-                    py0 = ry0 if row == 0 else ry0 + bh / 2 - pd_
-                    if pw - s[0] - s[1] > 6 and pd_ - s[2] - s[3] > 6 and rng.random() > 0.06:  # a few empty plots
-                        polys.append(box(px + s[0], py0 + s[2], px + pw - s[1], py0 + pd_ - s[3]))
+                    py0 = ry0 if row == 0 else ry0 + bh / 2 - depth
+                    if pw - s[0] - s[1] > 6 and depth - s[2] - s[3] > 6 and rng.random() > 0.06:  # a few empty plots
+                        polys.append(box(px + s[0], py0 + s[2], px + pw - s[1], py0 + depth - s[3]))
                         k = rng.choice(len(FLOOR_MIX), p=[m[2] for m in FLOOR_MIX])
                         floors = rng.integers(FLOOR_MIX[k][0], FLOOR_MIX[k][1] + 1)
-                        heights.append(floors * float(A("fuse.floor_height")) + rng.uniform(0.3, 1.5))  # parapet
+                        heights.append(floors * float(A("fuse.floor_height")) + rng.uniform(*PARAPET_M))
                     px += pw
             bx += bw + ROAD_M
         by += bh + ROAD_M
@@ -104,7 +105,8 @@ def write_raw(area, ext, out_dir, epsg: int, seed: int = 7) -> dict:
         hours = hour_starts()
         cs = pvlib.location.Location(lat, lon).get_clearsky(hours + pd.Timedelta(minutes=30), model="ineichen")
         pd.DataFrame({"ghi": cs["ghi"].to_numpy(), "dni": cs["dni"].to_numpy(), "dhi": cs["dhi"].to_numpy(),
-                      "temp": 27.0, "wind": 1.5}, index=hours).astype("float32").to_parquet(out_dir / "tmy.parquet")
+                      "temp": float(A("synthetic.fallback_temp_air")), "wind": float(A("synthetic.fallback_wind"))},
+                     index=hours).astype("float32").to_parquet(out_dir / "tmy.parquet")
         tmy_src = "clear-sky (ineichen), PVGIS unreachable"
     hist = np.histogram(city["height_m"], bins=[0, 12, 21, 33, 45, 80])[0].tolist()
     return {"synthetic": True, "seed": seed, "buildings": len(city), "height_hist_0_12_21_33_45_80": hist, "tmy": tmy_src}

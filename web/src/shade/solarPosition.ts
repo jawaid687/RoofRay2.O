@@ -1,12 +1,15 @@
 /**
  * Solar position in the browser (SHADE_ENGINE.md §9): NOAA / Meeus low-precision algorithm
  * (equation of time, declination, hour angle) + atmospheric refraction in the SPA form pvlib uses
- * (pressure 1013.25 hPa, 12 °C), so the apparent position matches pvlib `nrel_numpy` to < 0.05°.
+ * (pressure/temperature from assumptions `solar.refraction_*` = pvlib defaults), so the apparent position matches pvlib `nrel_numpy` to < 0.05°.
  * Angles in degrees; azimuth clockwise from true north (180° = south). Input time: UTC epoch ms.
  */
 
-const RAD = Math.PI / 180;
-const DEG = 180 / Math.PI;
+import { A } from "../data/assumptions";
+import { DEG, RAD } from "./angles";
+
+const REFRACTION_P_HPA = A("solar.refraction_pressure");
+const REFRACTION_T_C = A("solar.refraction_temp");
 
 export interface SunPos {
   zenith: number; // apparent, deg
@@ -20,8 +23,8 @@ export function sunPosition(
   utcMs: number,
   lat: number,
   lon: number,
-  pressureHpa = 1013.25,
-  tempC = 12
+  pressureHpa = REFRACTION_P_HPA,
+  tempC = REFRACTION_T_C
 ): SunPos {
   const jd = utcMs / 86400000 + 2440587.5;
   const T = (jd - 2451545) / 36525;

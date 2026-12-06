@@ -98,6 +98,16 @@ def ingest_extent(area: Area) -> Grid:
     return Grid(x0, y_top, int(y_top - y0), int(x1 - x0), 1.0, (0, 0, int(y_top - y0), int(x1 - x0)), area.utm_epsg)
 
 
+def refresh_index() -> dict:
+    """Rebuild `data/export/index.json` from all areas' manifests. Not a cached stage: it reads every area's
+    export, so it runs after any `roofray run` (cli) instead of inside `stage_export`."""
+    from roofray.export.artifacts import write_index
+
+    root = DATA / "export"
+    root.mkdir(parents=True, exist_ok=True)
+    return write_index(root)
+
+
 # ---------- stages ----------
 
 def stage_ingest(area: Area) -> dict:
@@ -107,7 +117,7 @@ def stage_ingest(area: Area) -> dict:
     from roofray.sources import pvgis
 
     out = stage_dir("raw", area.name)
-    if area.source == "synthetic":
+    if area.is_synthetic:
         from roofray.sources import synthetic
 
         info = synthetic.write_raw(area, ingest_extent(area), out, area.utm_epsg)
@@ -218,8 +228,9 @@ def stage_shade(area: Area) -> dict:
         own_idx = np.array([i for i, bid in ht.bid_map.items() if bid in own], dtype=np.uint32)
         r, c = np.nonzero(np.isin(ht.bid, own_idx))
         g = ht.grid
-        conv = grid_north_azimuth(g.x0 + g.cols / 2, g.y_top - g.rows / 2, g.epsg)
-        res = compute_shade(ht.H, ht.bid, sun, g.core_px, (r.astype(np.int32), c.astype(np.int32)), grid_north_deg=conv)
+        grid_north_deg = grid_north_azimuth(g.x0 + g.cols / 2, g.y_top - g.rows / 2, g.epsg)
+        res = compute_shade(ht.H, ht.bid, sun, g.core_px, (r.astype(np.int32), c.astype(np.int32)),
+                            grid_north_deg=grid_north_deg)
         out = stage_dir("shade", area.name, k)
         np.savez(out / "cells.npz", cell_r=res.cell_r, cell_c=res.cell_c, bidx=ht.bid[res.cell_r, res.cell_c],
                  vis=res.vis, svf_h=res.svf_h, n_patches=res.n_patches)
@@ -228,7 +239,7 @@ def stage_shade(area: Area) -> dict:
                            dtype="float32", crs=f"EPSG:{g.epsg}", compress="DEFLATE", predictor=3, nodata=np.nan,
                            transform=rasterio.transform.Affine(1, 0, g.x0 + c0, 0, -1, g.y_top - r0)) as d:
             d.write(res.ground_sun_hours, 1)
-        timings[k] = {**res.timings, "grid_north_deg": round(conv, 4)}
+        timings[k] = {**res.timings, "grid_north_deg": round(grid_north_deg, 4)}
     return {"tiles": timings}
 
 
@@ -284,7 +295,7 @@ def stage_export(area: Area) -> dict:
 
     from roofray.config import A
     from roofray.export import binary
-    from roofray.export.artifacts import chunk, load_colormap, sun_blocks, tile_png, usable_polygon, write_index
+    from roofray.export.artifacts import chunk, render_tile_pngs, sun_blocks, usable_polygon
 
     out = DATA / "export" / area.name
     if out.exists():
@@ -347,7 +358,7 @@ def stage_export(area: Area) -> dict:
     gj = gpd.GeoDataFrame(gj, geometry="geometry", crs=b.crs).to_crs(4326).reset_index()
     for c in gj.columns:
         if gj[c].dtype.kind == "f":
-            gj[c] = gj[c].round(3)
+            gj[c] = gj[c].astype(np.float64).round(3)  # float32 would print its noise (43.320999)
     gj.to_file(out / "buildings.geojson", driver="GeoJSON")
 
     kwh = np.concatenate(kwh_all) if kwh_all else np.zeros(1)
@@ -355,11 +366,7 @@ def stage_export(area: Area) -> dict:
     legend = {"kwh_m2_yr": [round(float(np.percentile(kwh, 2)), 1), round(float(np.percentile(kwh, 98)), 1)],
               "ground_sun_hours": [round(float(np.nanpercentile(gsh, 2)), 1), round(float(np.nanpercentile(gsh, 98)), 1)]}
     colormaps = {"heatmap": "solar", "ground": "sunhours"}
-    for layer, key in (("heatmap", "kwh_m2_yr"), ("ground", "ground_sun_hours")):
-        cmap = load_colormap(colormaps[layer])
-        for tif in sorted((out / layer).glob("*.tif")):
-            z_, x_, y_ = (int(v) for v in tif.stem.split("_"))
-            tile_png(tif, (z_, x_, y_), out / layer / f"{tif.stem}.png", cmap, *legend[key])
+    render_tile_pngs(out, legend, colormaps)
 
     pmtiles = {"buildings": "skipped: tippecanoe not installed", "heatmap": "skipped: raster PMTiles not implemented"}
     if shutil.which("tippecanoe"):
@@ -369,7 +376,7 @@ def stage_export(area: Area) -> dict:
 
     manifest = {
         "area": area.name, "engine_version": ENGINE_VERSION, "bbox_wgs84": list(area.bbox_wgs84),
-        "synthetic": area.source == "synthetic", "centroid_latlon": list(area.centroid),
+        "synthetic": area.is_synthetic, "centroid_latlon": list(area.centroid),
         "tiles": sorted(p.stem for p in (out / "heatmap").glob("*.tif")), "n_buildings": len(gj),
         "n_in_area": int(gj["in_area"].sum()), "n_chunks": n_chunks,
         "files": {"sun": "sun.bin", "chunks": "chunks/{id}.bin", "buildings": "buildings.geojson",
@@ -379,12 +386,11 @@ def stage_export(area: Area) -> dict:
         "panel_default": {"tilt": A("panel.default_tilt"), "azimuth": A("panel.default_azimuth")},
         "assumptions_sha256": hashlib.sha256((SHARED / "assumptions.json").read_bytes()).hexdigest(),
         "sources": {"tmy": tmy_meta.get("source"), "pvgis_db": sun_meta["pvgis_db"],
-                    "attribution": (["Synthetic buildings (RoofRay demo generator)"] if area.source == "synthetic" else
+                    "attribution": (["Synthetic buildings (RoofRay demo generator)"] if area.is_synthetic else
                                     ["Google Open Buildings v3 (CC BY 4.0)", "Open Buildings 2.5D Temporal (CC BY 4.0)"])
                                    + ["PVGIS © European Union"]},
         "sizes_bytes": {"sun": sun_bytes, "chunks": chunk_bytes},
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2, default=str))
-    write_index(DATA / "export")
     return {"n_chunks": n_chunks, "sun_bytes": sun_bytes, "chunk_bytes": chunk_bytes, "pmtiles": pmtiles,
             "legend": manifest["legend"]}

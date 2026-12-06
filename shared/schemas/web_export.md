@@ -19,7 +19,7 @@ data/export/
 { "areas": [{ "area": "demo", "synthetic": true, "bbox_wgs84": [lon0, lat0, lon1, lat1], "n_buildings": 612 }] }
 ```
 
-Rebuilt from every `*/manifest.json` at the end of each `export` run.
+Rebuilt from every `*/manifest.json` by `stages.refresh_index()`, which `roofray run` calls after the stages (not part of the cached `export` stage, because it reads every area). It lists synthetic areas too (`synthetic: true`); **`just deploy` must drop them** from the published index.
 
 ## `manifest.json` (fields the web uses)
 
@@ -53,11 +53,11 @@ because the browser casts analytic shadows from neighbours outside the area too.
 - RGBA 8-bit, **exactly the z15 Web Mercator tile bounds** (`{tile}` = `15_x_y`), 1024 × 1024 px (≈ 1.0 m/px in Dhaka), north-up in EPSG:3857.
   Display with the tile's lon/lat bounds (e.g. deck.gl `BitmapLayer`).
 - Pixel = colour of the value through `shared/colormaps.json[name]` over the manifest legend domain (values clamped).
-  Alpha 0 where there is no value (ground cells in the roof heatmap; roofs in the ground layer).
+  `(0, 0, 0, 0)` where there is no value (ground cells in the roof heatmap; roofs in the ground layer).
 - Resampled from the UTM 1 m COG with nearest neighbour. The PNG is for display only: numbers come from chunks / COGs.
 - Replaced by raster PMTiles when tippecanoe / rio-pmtiles are available (DATA_PIPELINE.md §7).
 
 ## `shared/colormaps.json`
 
 `{ "<name>": { "stops": [[t, "#rrggbb"], ...] } }` with `t` ascending from 0 to 1. Linear interpolation in sRGB between stops.
-Python (`export/artifacts.py`) and TS (`web/src/ui/colormap.ts`) both read it, so the legend matches the pixels.
+Python (`export/artifacts.py` `colorize`) and TS (`web/src/ui/colormap.ts` `colorAt`) both read it and round **half to even** (numpy semantics), so legend and pixels are identical (parity fixture `web/src/__fixtures__/colormap.json`).

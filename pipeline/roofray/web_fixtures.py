@@ -3,6 +3,7 @@
     uv run python -m roofray.web_fixtures
 
 - `solar_position.json`: pvlib SPA (nrel_numpy) apparent zenith/azimuth for Dhaka over a year → TS NOAA < 0.05°.
+- `colormap.json`: Python `colorize` RGBA for each `shared/colormaps.json` ramp → TS colormap identical.
 - `container.bin` + `container.json`: a roofray-bin container written by `export/binary.py` and the values the TS
   reader must decode (all allowed dtypes, multi-dim shapes, a misaligned float64).
 """
@@ -15,19 +16,19 @@ import numpy as np
 import pandas as pd
 import pvlib
 
-from roofray.config import REPO
+from roofray.config import REPO, load_area
 from roofray.export import binary
 
 OUT = REPO / "web" / "src" / "__fixtures__"
-DHAKA = (23.7501, 90.3790)  # demo area centroid (lat, lon)
 
 
 def solar_position() -> dict:
+    lat, lon = load_area("demo").centroid
     # every 53 min through a full year (odd step → all minutes of the hour get covered), apparent elevation > −1°
     t = pd.date_range("2026-01-01", "2027-01-01", freq="53min", tz="UTC", inclusive="left")
-    sp = pvlib.solarposition.get_solarposition(t, *DHAKA, method="nrel_numpy")
+    sp = pvlib.solarposition.get_solarposition(t, lat, lon, method="nrel_numpy")
     keep = (sp["apparent_elevation"] > -1.0).to_numpy()
-    return {"lat": DHAKA[0], "lon": DHAKA[1], "method": "pvlib nrel_numpy (SPA), pressure 101325 Pa, temp 12 °C",
+    return {"lat": lat, "lon": lon, "method": "pvlib nrel_numpy (SPA), pressure 101325 Pa, temp 12 °C",
             "t_ms": t[keep].as_unit("ms").asi8.tolist(),
             "zenith": sp["apparent_zenith"].to_numpy()[keep].round(5).tolist(),
             "azimuth": sp["azimuth"].to_numpy()[keep].round(5).tolist()}
@@ -52,9 +53,24 @@ def container() -> tuple[bytes, dict]:
     return data, expect
 
 
+def colormap_samples() -> dict:
+    """Python `colorize` output for every shared colormap at fixed values → TS colormap parity."""
+    from roofray.export.artifacts import colorize, load_colormap
+
+    from roofray.config import SHARED
+
+    values = [float("nan"), -5.0, 0.0, 7.3, 25.0, 50.0, 61.2, 75.0, 88.8, 100.0, 140.0]
+    out = {}
+    for name in json.loads((SHARED / "colormaps.json").read_text()):
+        rgba = colorize(np.array(values), load_colormap(name), 0.0, 100.0)
+        out[name] = rgba.tolist()
+    return {"lo": 0.0, "hi": 100.0, "values": [None if v != v else v for v in values], "rgba": out}
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "solar_position.json").write_text(json.dumps(solar_position(), separators=(",", ":")))
+    (OUT / "colormap.json").write_text(json.dumps(colormap_samples(), separators=(",", ":")))
     data, expect = container()
     (OUT / "container.bin").write_bytes(data)
     (OUT / "container.json").write_text(json.dumps(expect, ensure_ascii=False))

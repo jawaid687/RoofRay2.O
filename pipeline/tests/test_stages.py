@@ -127,11 +127,14 @@ def test_pipeline_stages_end_to_end(env):
     gj = gpd.read_file(ex / "buildings.geojson")
     assert len(gj) == 3 and "kwh_m2_yr_mean" in gj.columns and gj.crs.to_epsg() == 4326
     assert gj["in_area"].all()
+    raw_gj = json.loads((ex / "buildings.geojson").read_text())
+    assert all(len(repr(f["properties"]["height_m"]).split(".")[-1]) <= 3 for f in raw_gj["features"])  # no float32 noise
     for layer in ("heatmap", "ground"):
         png = ex / layer / f"{tiles[0].name}.png"
         with rasterio.open(png) as d:
             assert d.count == 4 and d.width == 1024 and d.read(4).any()
     assert man["colormaps"] == {"heatmap": "solar", "ground": "sunhours"} and man["synthetic"] is False
+    stages.refresh_index()
     idx = json.loads((data / "export" / "index.json").read_text())
     assert [x["area"] for x in idx["areas"]] == [a.name]
 

@@ -128,6 +128,16 @@ The checkpoint to resume from. **Next session: read this file first, then contin
 | Heatmap PNG placement vs known lon/lat | 0.4 px / 0.8 px (< 1 m) ✅        |
 | TS solar position vs pvlib SPA         | 0.015° max separation ✅          |
 
+### Post-review fixes (code review of 8e1a9f6..checkpoint 3, same day)
+
+- **Shadow cap only below 2°** (SHADE_ENGINE §8): `geometry.ts` `nearHorizon`/`shadowLength`; cap and threshold now in assumptions (`shadow.max_length`, `shadow.cap_below_alt`); tests cover both sides (0.5° capped, 7° → 814 m uncapped; far clip box reached).
+- **ENGINE_VERSION 0.3.2** for the export output changes (all-extent GeoJSON + `in_area`, PNGs, float64 rounding: GeoJSON no longer prints float32 noise).
+- **`index.json` moved out of the cached export stage** → `stages.refresh_index()`, called by `roofray run` (it reads every area's manifest).
+- New assumptions: `solar.refraction_pressure`/`_temp` (TS reads them via `web/src/data/assumptions.ts` `A()`, same throw-on-null rule as Python), `synthetic.fallback_temp_air`/`_wind`.
+- **`web/src/ui/colormap.ts`** (promised by the schema) with a Python parity fixture: identical RGBA incl. half-to-even ties; NaN → (0,0,0,0) on both sides.
+- Smells: shared `tiles.mercator_xy`/`parse_tile_key`, `artifacts.render_tile_pngs` (out of `stage_export`), `Area.source` is a `Literal` + `is_synthetic`, `shade/angles.ts`, clearer names; fixtures read the demo centroid from its config; dev server traversal guard uses `root + sep` and `server.fs.allow` for `shared/`.
+- Counts: pytest **71 passed**, vitest **23 passed**, `tsc` clean. Demo rebuilt at 0.3.2.
+
 ### Not done yet (Day 4 remaining — resume here)
 
 1. **Benchmark `ShadowScene` on the demo buildings** (2,177 prisms) before building the worker: time `ground(sun, areaBbox)` and `roof()` for the 612 in-area roofs at alt 60/25/8°. A scratch vitest was being written (it reads `../data/export/demo/buildings.geojson`); its output didn't show yet. If ground > ~150 ms/frame, union per spatial bucket or drop the footprint difference (draw buildings on top).

@@ -75,7 +75,7 @@ def test_tile_png_georeferencing(tmp_path):
     from rasterio.transform import Affine
 
     from roofray.export.artifacts import PNG_PX, load_colormap, tile_png
-    from roofray.tiles import lonlat_to_tile, tile_bounds_lonlat
+    from roofray.tiles import lonlat_to_tile, mercator_xy, tile_bounds_lonlat
 
     lon, lat = 90.3790, 23.7500
     z, (x, y) = 15, lonlat_to_tile(lon, lat, 15)
@@ -92,7 +92,7 @@ def test_tile_png_georeferencing(tmp_path):
         alpha = d.read(4)
     rr, cc = np.nonzero(alpha)
     lon0, lat0, lon1, lat1 = tile_bounds_lonlat(z, x, y)
-    merc = lambda la: math.log(math.tan(math.pi / 4 + math.radians(la) / 2))  # noqa: E731
+    merc = lambda la: mercator_xy(0.0, la)[1]  # noqa: E731
     col = (lon - lon0) / (lon1 - lon0) * PNG_PX
     row = (merc(lat1) - merc(lat)) / (merc(lat1) - merc(lat0)) * PNG_PX
     px_m = (lon1 - lon0) / PNG_PX * 111320 * math.cos(math.radians(lat))

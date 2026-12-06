@@ -130,7 +130,7 @@ shadow_A(z) = F_A ∪ (F_A + v) ∪ ⋃_edges quad(e, e + v)        # swept pris
 - **Ground layer:** `⋃_A shadow_A(0)` minus all footprints.
 - **Roof layer** (building B): `⋃_{A: h_A > h_B} shadow_A(h_B) ∩ F_B`, candidate A from a spatial index (Flatbush) within `(h_max − h_B)/tan α`.
 - Computed in a Web Worker with `polygon-clipping`; cache per (sun position) frame; downsample to every 5 min during playback.
-- For α < 2°, cap shadow length at 500 m and show "sun near horizon".
+- For α < 2°, cap shadow length at 500 m and show "sun near horizon". Only then: above 2° shadows keep their full length (a 100 m tower at 7° casts 814 m). Values: assumptions `shadow.cap_below_alt`, `shadow.max_length`; code `geometry.ts` `nearHorizon` / `shadowLength`.
 
 **Sun-hours accumulation layer:** during day/year playback, rasterize each frame's lit area (inverse of shadow) into an offscreen canvas at 1 m (UTM-aligned) with additive blend weighted by Δt; display as a colour ramp. This is exact geometry, just integrated per frame.
 

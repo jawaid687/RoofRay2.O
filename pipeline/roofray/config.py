@@ -10,7 +10,7 @@ import json
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 
@@ -20,7 +20,7 @@ SHARED = REPO / "shared"
 DATA = REPO / "data"
 AREAS_DIR = PIPELINE / "configs" / "areas"
 
-ENGINE_VERSION = "0.3.1"  # 0.3.1: sun.npz hours stored in explicit seconds (were read back as 1970); 0.3.0: sweep uses grid azimuth (UTM meridian convergence); 0.2.0: ground sun-hours excludes roofs, sliver rule
+ENGINE_VERSION = "0.3.2"  # 0.3.2: export geojson = whole extent + in_area, Mercator PNGs, float64 rounding; 0.3.1: sun.npz hours stored in explicit seconds (were read back as 1970); 0.3.0: sweep uses grid azimuth (UTM meridian convergence); 0.2.0: ground sun-hours excludes roofs, sliver rule
 AREAS = ("dhanmondi", "mirpur", "gulshan", "uttara", "demo")  # demo: synthetic city (sources/synthetic.py)
 
 
@@ -54,7 +54,11 @@ class Area:
     tile_zoom: int = 15
     buffer_m: float = 300.0
     height_overrides: dict[str, float] = field(default_factory=dict)
-    source: str = "earthengine"  # "earthengine" | "synthetic" (dev/demo only)
+    source: Literal["earthengine", "synthetic"] = "earthengine"  # synthetic: dev/demo only (sources/synthetic.py)
+
+    @property
+    def is_synthetic(self) -> bool:
+        return self.source == "synthetic"
 
     @property
     def centroid(self) -> tuple[float, float]:

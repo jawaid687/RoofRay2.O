@@ -42,6 +42,19 @@ def tile_key(z: int, x: int, y: int) -> str:
     return f"{z}_{x}_{y}"
 
 
+def parse_tile_key(key: str) -> tuple[int, int, int]:
+    z, x, y = (int(v) for v in key.split("_"))
+    return z, x, y
+
+
+WEB_MERCATOR_R = 6378137.0  # EPSG:3857 sphere radius (m)
+
+
+def mercator_xy(lon: float, lat: float) -> tuple[float, float]:
+    """EPSG:4326 → EPSG:3857 metres."""
+    return math.radians(lon) * WEB_MERCATOR_R, math.log(math.tan(math.pi / 4 + math.radians(lat) / 2)) * WEB_MERCATOR_R
+
+
 @dataclass(frozen=True)
 class Grid:
     """North-up 1 m grid. Row 0 is the north edge."""

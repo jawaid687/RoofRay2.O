@@ -1,5 +1,6 @@
 /**
- * Analytic shadow polygons for LOD1 prisms (SHADE_ENGINE.md §8). Pure functions, run in the shadow worker.
+ * Analytic shadow polygons for LOD1 prisms (SHADE_ENGINE.md §8). Pure functions, for the shadow worker
+ * (not built yet) and node tests.
  *
  * All geometry is in a local true-north ENU frame (metres east/north of the area centroid), so the sun
  * azimuth needs no grid-convergence correction here (unlike the UTM sweep in the pipeline).
@@ -17,12 +18,14 @@ import polygonClipping, {
   type Polygon,
   type Ring,
 } from "polygon-clipping";
+import { A } from "../data/assumptions";
+import { RAD } from "./angles";
 
 export type { MultiPolygon, Pair, Polygon, Ring };
 
-const RAD = Math.PI / 180;
-/** SHADE_ENGINE §8: cap shadow length (sun near the horizon). */
-export const MAX_SHADOW_M = 500;
+/** SHADE_ENGINE §8: only below CAP_BELOW_ALT_DEG is the shadow length capped at MAX_SHADOW_M ("sun near horizon"). */
+export const MAX_SHADOW_M = A("shadow.max_length");
+export const CAP_BELOW_ALT_DEG = A("shadow.cap_below_alt");
 
 // ---------- local frame ----------
 
@@ -129,6 +132,17 @@ export interface Sun {
   azimuth: number; // deg clockwise from true N
 }
 
+/** True when shadow lengths are capped; the UI shows "sun near horizon". */
+export function nearHorizon(sun: Sun): boolean {
+  return sun.altitude > 0 && sun.altitude < CAP_BELOW_ALT_DEG;
+}
+
+/** Shadow length of `dh` metres of height (`step` = shadowStep(sun)), with the §8 near-horizon cap. */
+export function shadowLength(dh: number, sun: Sun, step: Pair): number {
+  const L = dh * Math.hypot(step[0], step[1]);
+  return nearHorizon(sun) ? Math.min(L, MAX_SHADOW_M) : L;
+}
+
 /** Ground-plane shadow offset per metre of height above the receiver, or null when the sun is down. */
 export function shadowStep(sun: Sun): Pair | null {
   if (sun.altitude <= 0) return null;
@@ -138,10 +152,14 @@ export function shadowStep(sun: Sun): Pair | null {
 }
 
 /** Shadow of prism `b` on the horizontal plane `dh` metres below its roof. */
-export function prismShadow(b: Prism, dh: number, step: Pair): Polygon[] {
+export function prismShadow(
+  b: Prism,
+  dh: number,
+  sun: Sun,
+  step: Pair
+): Polygon[] {
   if (dh <= 0) return [];
-  const L = dh * Math.hypot(step[0], step[1]);
-  const s = L > MAX_SHADOW_M ? MAX_SHADOW_M / L : 1;
+  const s = shadowLength(dh, sun, step) / (dh * Math.hypot(step[0], step[1]));
   const vx = step[0] * dh * s;
   const vy = step[1] * dh * s;
   const moved: Ring = b.ring.map(([x, y]) => [x + vx, y + vy]);
@@ -173,16 +191,13 @@ export class ShadowScene {
   ground(sun: Sun, clip?: [number, number, number, number]): MultiPolygon {
     const step = shadowStep(sun);
     if (!step) return [];
-    const reach = Math.min(
-      this.hMax * Math.hypot(step[0], step[1]),
-      MAX_SHADOW_M
-    );
+    const reach = shadowLength(this.hMax, sun, step);
     const ids = clip
       ? this.index.search(...expandToward(clip, step, reach))
       : this.prisms.map((_, i) => i);
     const parts: Polygon[] = [];
     for (const i of ids)
-      parts.push(...prismShadow(this.prisms[i], this.prisms[i].h, step));
+      parts.push(...prismShadow(this.prisms[i], this.prisms[i].h, sun, step));
     if (parts.length === 0) return [];
     const shadow = polygonClipping.union(parts[0], ...parts.slice(1));
     const fps = (clip ? this.index.search(...clip) : ids).map(
@@ -198,15 +213,12 @@ export class ShadowScene {
     const step = shadowStep(sun);
     const B = this.prisms[target];
     if (!step || B.h >= this.hMax) return [];
-    const reach = Math.min(
-      (this.hMax - B.h) * Math.hypot(step[0], step[1]),
-      MAX_SHADOW_M
-    );
+    const reach = shadowLength(this.hMax - B.h, sun, step);
     const parts: Polygon[] = [];
     for (const i of this.index.search(...expandToward(B.bbox, step, reach))) {
-      const A = this.prisms[i];
-      if (i === target || A.h <= B.h) continue;
-      parts.push(...prismShadow(A, A.h - B.h, step));
+      const occluder = this.prisms[i];
+      if (i === target || occluder.h <= B.h) continue;
+      parts.push(...prismShadow(occluder, occluder.h - B.h, sun, step));
     }
     if (parts.length === 0) return [];
     return polygonClipping.intersection(

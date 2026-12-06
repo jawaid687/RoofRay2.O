@@ -117,6 +117,7 @@ def colorize(values: np.ndarray, cmap: np.ndarray, lo: float, hi: float) -> np.n
     out = np.zeros(values.shape + (4,), np.uint8)
     for k in range(3):
         out[..., k] = np.round(np.interp(np.nan_to_num(t), cmap[:, 0], cmap[:, k + 1])).astype(np.uint8)
+    out[~np.isfinite(values)] = 0  # fully transparent black, as the TS colormap returns
     out[..., 3] = np.where(np.isfinite(values), 255, 0)
     return out
 
@@ -127,13 +128,10 @@ def tile_png(src_tif: Path, tile: tuple[int, int, int], out_png: Path, cmap: np.
     from rasterio.transform import from_bounds
     from rasterio.warp import Resampling, reproject
 
-    from roofray.tiles import tile_bounds_lonlat
+    from roofray.tiles import mercator_xy, tile_bounds_lonlat
 
     lon0, lat0, lon1, lat1 = tile_bounds_lonlat(*tile)
-    r = 6378137.0
-    mx = lambda lon: math.radians(lon) * r  # noqa: E731
-    my = lambda lat: math.log(math.tan(math.pi / 4 + math.radians(lat) / 2)) * r  # noqa: E731
-    dst_tr = from_bounds(mx(lon0), my(lat0), mx(lon1), my(lat1), PNG_PX, PNG_PX)
+    dst_tr = from_bounds(*mercator_xy(lon0, lat0), *mercator_xy(lon1, lat1), PNG_PX, PNG_PX)
     dst = np.full((PNG_PX, PNG_PX), np.nan, np.float32)
     with rasterio.open(src_tif) as d:
         reproject(d.read(1), dst, src_transform=d.transform, src_crs=d.crs, src_nodata=np.nan, dst_transform=dst_tr,
@@ -145,6 +143,17 @@ def tile_png(src_tif: Path, tile: tuple[int, int, int], out_png: Path, cmap: np.
         warnings.simplefilter("ignore", rasterio.errors.NotGeoreferencedWarning)
         with rasterio.open(out_png, "w", driver="PNG", width=PNG_PX, height=PNG_PX, count=4, dtype="uint8") as d:
             d.write(np.moveaxis(rgba, -1, 0))
+
+
+def render_tile_pngs(area_dir: Path, legend: dict, colormaps: dict) -> None:
+    """`{layer}/{tile}.tif` → `{layer}/{tile}.png` for layer in colormaps ("heatmap" → legend kwh_m2_yr, "ground" → ground_sun_hours)."""
+    from roofray.tiles import parse_tile_key
+
+    legend_key = {"heatmap": "kwh_m2_yr", "ground": "ground_sun_hours"}
+    for layer, cmap_name in colormaps.items():
+        cmap = load_colormap(cmap_name)
+        for tif in sorted((area_dir / layer).glob("*.tif")):
+            tile_png(tif, parse_tile_key(tif.stem), area_dir / layer / f"{tif.stem}.png", cmap, *legend[legend_key[layer]])
 
 
 def write_index(export_root: Path) -> dict:

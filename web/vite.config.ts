@@ -1,5 +1,5 @@
 import { createReadStream, existsSync, statSync } from "node:fs";
-import { extname, join, resolve } from "node:path";
+import { extname, join, resolve, sep } from "node:path";
 import react from "@vitejs/plugin-react";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
@@ -29,7 +29,7 @@ function localData(): Plugin {
           decodeURIComponent(url.slice(prefix.length))
         );
         if (
-          !file.startsWith(roots[prefix]) ||
+          !file.startsWith(roots[prefix] + sep) ||
           !existsSync(file) ||
           !statSync(file).isFile()
         ) {
@@ -50,5 +50,7 @@ function localData(): Plugin {
 export default defineConfig({
   plugins: [react(), localData()],
   worker: { format: "es" },
+  // src imports shared/assumptions.json and shared/colormaps.json (the contract lives outside web/)
+  server: { fs: { allow: [".."] } },
   test: { environment: "node", include: ["src/**/*.test.ts"] },
 });

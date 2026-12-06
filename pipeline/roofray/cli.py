@@ -7,7 +7,7 @@ import logging
 import typer
 
 from roofray.config import AREAS, load_area
-from roofray.stages import STAGES, run_stage
+from roofray.stages import STAGES, refresh_index, run_stage
 
 app = typer.Typer(add_completion=False, no_args_is_help=True)
 
@@ -28,6 +28,8 @@ def run(area: str, stage: str = typer.Option(None, help="|".join(STAGES)), force
         raise typer.BadParameter(f"stage must be one of {STAGES}")
     for s in [stage] if stage else STAGES:
         run_stage(s, a, force=force)
+    if not stage or stage == "export":
+        refresh_index()
 
 
 if __name__ == "__main__":
