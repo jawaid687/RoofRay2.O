@@ -3,12 +3,17 @@
 - `sun.bin`          area sun table + TMY hour values (kind = sun)
 - `chunks/{id}.bin`  per-building roof cells: bitmasks, SVF, precomputed POA (kind = chunk)
 - `buildings.geojson` footprints (EPSG:4326) + summary attributes → PMTiles (tippecanoe, when installed)
-- `heatmap/<tile>.tif` roof kWh/m²/yr at 1 m (EPSG:32646) and `ground/<tile>.tif` sun-hours → raster PMTiles later
+- `heatmap/<tile>.tif` roof kWh/m²/yr at 1 m (EPSG:32646) and `ground/<tile>.tif` sun-hours (analysis)
+- `heatmap/<tile>.png`, `ground/<tile>.png` colour-mapped, warped to the z15 Web Mercator tile (display;
+  shared/schemas/web_export.md) → raster PMTiles later
+- `index.json` list of built areas
 """
 
 from __future__ import annotations
 
+import json
 import math
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -91,3 +96,64 @@ def chunk(bid: str, row: pd.Series, footprint, usable, cell_x: np.ndarray, cell_
         "monthly_kwh_m2": irr["monthly_kwh_m2"].astype(np.float32),
     }
     return meta, blocks
+
+
+# ---------- display rasters (shared/schemas/web_export.md) ----------
+
+PNG_PX = 1024  # z15 tile edge in px (~1.0 m/px at Dhaka)
+
+
+def load_colormap(name: str) -> np.ndarray:
+    """Stops of `shared/colormaps.json[name]` as float [k, 4]: (t, r, g, b) with rgb in 0–255."""
+    from roofray.config import SHARED
+
+    stops = json.loads((SHARED / "colormaps.json").read_text())[name]["stops"]
+    return np.array([[t, int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16)] for t, c in stops], dtype=np.float64)
+
+
+def colorize(values: np.ndarray, cmap: np.ndarray, lo: float, hi: float) -> np.ndarray:
+    """float array → RGBA uint8 (…, 4). NaN → transparent. Linear sRGB interpolation between stops."""
+    t = np.clip((values - lo) / max(hi - lo, 1e-9), 0.0, 1.0)
+    out = np.zeros(values.shape + (4,), np.uint8)
+    for k in range(3):
+        out[..., k] = np.round(np.interp(np.nan_to_num(t), cmap[:, 0], cmap[:, k + 1])).astype(np.uint8)
+    out[..., 3] = np.where(np.isfinite(values), 255, 0)
+    return out
+
+
+def tile_png(src_tif: Path, tile: tuple[int, int, int], out_png: Path, cmap: np.ndarray, lo: float, hi: float) -> None:
+    """Warp a UTM COG onto the exact Web Mercator bounds of `tile` and write a colour-mapped RGBA PNG."""
+    import rasterio
+    from rasterio.transform import from_bounds
+    from rasterio.warp import Resampling, reproject
+
+    from roofray.tiles import tile_bounds_lonlat
+
+    lon0, lat0, lon1, lat1 = tile_bounds_lonlat(*tile)
+    r = 6378137.0
+    mx = lambda lon: math.radians(lon) * r  # noqa: E731
+    my = lambda lat: math.log(math.tan(math.pi / 4 + math.radians(lat) / 2)) * r  # noqa: E731
+    dst_tr = from_bounds(mx(lon0), my(lat0), mx(lon1), my(lat1), PNG_PX, PNG_PX)
+    dst = np.full((PNG_PX, PNG_PX), np.nan, np.float32)
+    with rasterio.open(src_tif) as d:
+        reproject(d.read(1), dst, src_transform=d.transform, src_crs=d.crs, src_nodata=np.nan, dst_transform=dst_tr,
+                  dst_crs="EPSG:3857", dst_nodata=np.nan, resampling=Resampling.nearest)
+    rgba = colorize(dst, cmap, lo, hi)
+    import warnings
+
+    with warnings.catch_warnings():  # the PNG is placed by its tile key, not a geotransform
+        warnings.simplefilter("ignore", rasterio.errors.NotGeoreferencedWarning)
+        with rasterio.open(out_png, "w", driver="PNG", width=PNG_PX, height=PNG_PX, count=4, dtype="uint8") as d:
+            d.write(np.moveaxis(rgba, -1, 0))
+
+
+def write_index(export_root: Path) -> dict:
+    """Rebuild `index.json` from every `<area>/manifest.json`."""
+    areas = []
+    for m in sorted(export_root.glob("*/manifest.json")):
+        man = json.loads(m.read_text())
+        areas.append({"area": man["area"], "synthetic": bool(man.get("synthetic", False)), "bbox_wgs84": man["bbox_wgs84"],
+                      "n_buildings": man.get("n_in_area", man.get("n_buildings"))})
+    idx = {"areas": areas}
+    (export_root / "index.json").write_text(json.dumps(idx, indent=2))
+    return idx

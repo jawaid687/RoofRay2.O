@@ -1,0 +1,24 @@
+{
+  "solar": {
+    "description": "roof annual kWh/m2: dark violet (low, shaded) -> orange -> pale yellow (high). Inferno-like, perceptually ordered.",
+    "stops": [
+      [0.0, "#1b0c41"],
+      [0.2, "#4a0c6b"],
+      [0.4, "#781c6d"],
+      [0.6, "#bc3754"],
+      [0.75, "#ed6925"],
+      [0.9, "#fbb61a"],
+      [1.0, "#fcffa4"]
+    ]
+  },
+  "sunhours": {
+    "description": "ground annual sun-hours: deep blue (shadowed) -> teal -> yellow (open sky). Cividis-like.",
+    "stops": [
+      [0.0, "#00224e"],
+      [0.25, "#35456c"],
+      [0.5, "#666970"],
+      [0.75, "#a59c74"],
+      [1.0, "#fee838"]
+    ]
+  }
+}

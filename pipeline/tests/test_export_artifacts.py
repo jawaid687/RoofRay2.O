@@ -53,3 +53,48 @@ def test_usable_polygon_drops_slivers():
     u2 = usable_polygon(unary_union([main, wide]), 1.0, 2.0)
     assert u2.bounds[2] == pytest.approx(29.0)
     assert usable_polygon(box(0, 0, 1.5, 10), 1.0, 2.0).is_empty  # too narrow for any setback
+
+
+def test_colorize_endpoints_and_nan():
+    from roofray.export.artifacts import colorize, load_colormap
+
+    cm = load_colormap("solar")
+    rgba = colorize(np.array([np.nan, 0.0, 100.0, 1e9]), cm, 0.0, 100.0)
+    assert rgba[0, 3] == 0 and (rgba[1:, 3] == 255).all()
+    assert tuple(rgba[1, :3]) == tuple(cm[0, 1:].astype(int))  # lo → first stop
+    assert tuple(rgba[2, :3]) == tuple(cm[-1, 1:].astype(int))  # hi → last stop
+    assert tuple(rgba[3, :3]) == tuple(rgba[2, :3])  # clamped
+
+
+def test_tile_png_georeferencing(tmp_path):
+    """A 6×6 m block of value at a known lon/lat must land at the matching pixel of the Web Mercator tile PNG."""
+    import math
+
+    import rasterio
+    from pyproj import Transformer
+    from rasterio.transform import Affine
+
+    from roofray.export.artifacts import PNG_PX, load_colormap, tile_png
+    from roofray.tiles import lonlat_to_tile, tile_bounds_lonlat
+
+    lon, lat = 90.3790, 23.7500
+    z, (x, y) = 15, lonlat_to_tile(lon, lat, 15)
+    ux, uy = Transformer.from_crs(4326, 32646, always_xy=True).transform(lon, lat)
+    x0, y_top = math.floor(ux) - 600, math.floor(uy) + 600
+    a = np.full((1200, 1200), np.nan, np.float32)
+    a[597:603, 597:603] = 50.0  # centred on (ux, uy) ± 3 m
+    tif = tmp_path / "t.tif"
+    with rasterio.open(tif, "w", driver="GTiff", width=1200, height=1200, count=1, dtype="float32", crs="EPSG:32646",
+                       transform=Affine(1, 0, x0, 0, -1, y_top), nodata=np.nan) as d:
+        d.write(a, 1)
+    tile_png(tif, (z, x, y), tmp_path / "t.png", load_colormap("solar"), 0.0, 100.0)
+    with rasterio.open(tmp_path / "t.png") as d:
+        alpha = d.read(4)
+    rr, cc = np.nonzero(alpha)
+    lon0, lat0, lon1, lat1 = tile_bounds_lonlat(z, x, y)
+    merc = lambda la: math.log(math.tan(math.pi / 4 + math.radians(la) / 2))  # noqa: E731
+    col = (lon - lon0) / (lon1 - lon0) * PNG_PX
+    row = (merc(lat1) - merc(lat)) / (merc(lat1) - merc(lat0)) * PNG_PX
+    px_m = (lon1 - lon0) / PNG_PX * 111320 * math.cos(math.radians(lat))
+    assert abs(cc.mean() + 0.5 - col) * px_m < 1.0 and abs(rr.mean() + 0.5 - row) * px_m < 1.0, (cc.mean(), col, rr.mean(), row)
+    assert 25 < rr.size < 60  # ≈ 36 m² at ~1 m/px

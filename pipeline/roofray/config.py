@@ -21,7 +21,7 @@ DATA = REPO / "data"
 AREAS_DIR = PIPELINE / "configs" / "areas"
 
 ENGINE_VERSION = "0.3.0"  # 0.3.0: sweep uses grid azimuth (UTM meridian convergence); 0.2.0: ground sun-hours excludes roofs, sliver rule
-AREAS = ("dhanmondi", "mirpur", "gulshan", "uttara")
+AREAS = ("dhanmondi", "mirpur", "gulshan", "uttara", "demo")  # demo: synthetic city (sources/synthetic.py)
 
 
 @lru_cache(maxsize=1)
@@ -54,6 +54,7 @@ class Area:
     tile_zoom: int = 15
     buffer_m: float = 300.0
     height_overrides: dict[str, float] = field(default_factory=dict)
+    source: str = "earthengine"  # "earthengine" | "synthetic" (dev/demo only)
 
     @property
     def centroid(self) -> tuple[float, float]:

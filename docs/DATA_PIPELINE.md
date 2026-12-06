@@ -85,7 +85,9 @@ Output (as built): `data/irradiance/<area>/weights.npz` (per-patch/month weights
 - `chunks/{id}.bin` — per building.
 - `manifest.json`.
 
-As built (checkpoint 2): `data/export/<area>/{sun.bin, chunks/{id}.bin, buildings.geojson, heatmap/<tile>.tif (roof kWh/m²/yr, UTM COG), ground/<tile>.tif, manifest.json}`. PMTiles: `buildings.pmtiles` is built when `tippecanoe` is on PATH, otherwise the manifest records it as skipped; raster PMTiles (heatmap) is not implemented yet. The export dir is wiped and rebuilt on every run.
+As built (checkpoint 3, Day 4): see `shared/schemas/web_export.md`. `data/export/<area>/{sun.bin, chunks/{id}.bin, buildings.geojson (all buildings in the compute extent, `in_area` flag), heatmap/<tile>.{png,tif}, ground/<tile>.{png,tif}, manifest.json}` plus `data/export/index.json`. The PNGs are colour-mapped (`shared/colormaps.json`) and warped to the exact z15 Web Mercator tile bounds; they replace raster PMTiles for now. `buildings.pmtiles` is built only when `tippecanoe` is on PATH; the web reads `buildings.geojson` directly. The export dir is wiped and rebuilt on every run.
+
+**Synthetic `demo` area** (`configs/areas/demo.yaml`, `source: synthetic`, `roofray/sources/synthetic.py`): ingest writes a procedural Dhaka-like city (rotated street grid, 2–22 storeys) in the same raw format, with a real PVGIS TMY (clear-sky if offline). Every later stage is the real engine. Dev/demo only, used until Earth Engine auth exists; the manifest says `synthetic: true` and the UI shows a badge.
 
 ## Binary formats
 

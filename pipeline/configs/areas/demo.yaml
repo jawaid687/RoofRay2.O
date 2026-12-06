@@ -1,0 +1,9 @@
+name: demo
+# SYNTHETIC demo city (roofray/sources/synthetic.py) inside one z15 tile (15_24610_14157) in Dhanmondi.
+# Dev/demo only: lets the web app run on real pipeline artifacts before Earth Engine auth exists.
+bbox_wgs84: [90.3745, 23.7461, 90.3835, 23.7541] # [lon_min, lat_min, lon_max, lat_max]
+utm_epsg: 32646
+tile_zoom: 15
+buffer_m: 300
+source: synthetic
+height_overrides: {}

@@ -40,6 +40,8 @@ def _hash_files(paths: list[Path]) -> str:
 
 def _inputs(stage: str, area: Area) -> list[Path]:
     base = [SHARED / "assumptions.json", AREAS_DIR / f"{area.name}.yaml"]
+    if stage == "export":
+        base.append(SHARED / "colormaps.json")
     raw = DATA / "raw" / area.name
     deps = {
         "ingest": [],
@@ -105,6 +107,12 @@ def stage_ingest(area: Area) -> dict:
     from roofray.sources import pvgis
 
     out = stage_dir("raw", area.name)
+    if area.source == "synthetic":
+        from roofray.sources import synthetic
+
+        info = synthetic.write_raw(area, ingest_extent(area), out, area.utm_epsg)
+        (out / "ingest.json").write_text(json.dumps(info, indent=2, default=str))
+        return info
     lat, lon = area.centroid
     tmy, tmy_info = pvgis.fetch_tmy(lat, lon)
     tmy_info["time_convention_check"] = pvgis.check_time_convention(tmy, lat, lon)
@@ -275,7 +283,7 @@ def stage_export(area: Area) -> dict:
 
     from roofray.config import A
     from roofray.export import binary
-    from roofray.export.artifacts import chunk, sun_blocks, usable_polygon
+    from roofray.export.artifacts import chunk, load_colormap, sun_blocks, tile_png, usable_polygon, write_index
 
     out = DATA / "export" / area.name
     if out.exists():
@@ -332,12 +340,25 @@ def stage_export(area: Area) -> dict:
         with rasterio.open(tdir / "ground_sunhours.tif") as d:
             gsh_all.append(d.read(1).ravel()[::97])
 
-    gj = b.loc[summary.index, ["height_m", "height_conf", "geometry"]].join(summary.drop(columns="tile_key"))
+    # all buildings in the compute extent: the browser casts shadows from out-of-area neighbours too
+    gj = b[["height_m", "height_conf", "geometry"]].join(summary.drop(columns="tile_key"))
+    gj["in_area"] = gj.index.isin(summary.index)
     gj = gpd.GeoDataFrame(gj, geometry="geometry", crs=b.crs).to_crs(4326).reset_index()
     for c in gj.columns:
         if gj[c].dtype.kind == "f":
             gj[c] = gj[c].round(3)
     gj.to_file(out / "buildings.geojson", driver="GeoJSON")
+
+    kwh = np.concatenate(kwh_all) if kwh_all else np.zeros(1)
+    gsh = np.concatenate(gsh_all) if gsh_all else np.zeros(1)
+    legend = {"kwh_m2_yr": [round(float(np.percentile(kwh, 2)), 1), round(float(np.percentile(kwh, 98)), 1)],
+              "ground_sun_hours": [round(float(np.nanpercentile(gsh, 2)), 1), round(float(np.nanpercentile(gsh, 98)), 1)]}
+    colormaps = {"heatmap": "solar", "ground": "sunhours"}
+    for layer, key in (("heatmap", "kwh_m2_yr"), ("ground", "ground_sun_hours")):
+        cmap = load_colormap(colormaps[layer])
+        for tif in sorted((out / layer).glob("*.tif")):
+            z_, x_, y_ = (int(v) for v in tif.stem.split("_"))
+            tile_png(tif, (z_, x_, y_), out / layer / f"{tif.stem}.png", cmap, *legend[key])
 
     pmtiles = {"buildings": "skipped: tippecanoe not installed", "heatmap": "skipped: raster PMTiles not implemented"}
     if shutil.which("tippecanoe"):
@@ -345,22 +366,24 @@ def stage_export(area: Area) -> dict:
                         "--force", "--no-tile-size-limit", str(out / "buildings.geojson")], check=True)
         pmtiles["buildings"] = "buildings.pmtiles"
 
-    kwh = np.concatenate(kwh_all) if kwh_all else np.zeros(1)
-    gsh = np.concatenate(gsh_all) if gsh_all else np.zeros(1)
     manifest = {
         "area": area.name, "engine_version": ENGINE_VERSION, "bbox_wgs84": list(area.bbox_wgs84),
-        "tiles": sorted(p.stem for p in (out / "heatmap").glob("*.tif")), "n_buildings": len(gj), "n_chunks": n_chunks,
+        "synthetic": area.source == "synthetic", "centroid_latlon": list(area.centroid),
+        "tiles": sorted(p.stem for p in (out / "heatmap").glob("*.tif")), "n_buildings": len(gj),
+        "n_in_area": int(gj["in_area"].sum()), "n_chunks": n_chunks,
         "files": {"sun": "sun.bin", "chunks": "chunks/{id}.bin", "buildings": "buildings.geojson",
-                  "heatmap": "heatmap/{tile}.tif", "ground": "ground/{tile}.tif", "pmtiles": pmtiles},
-        "legend": {"kwh_m2_yr": [round(float(np.percentile(kwh, 2)), 1), round(float(np.percentile(kwh, 98)), 1)],
-                   "ground_sun_hours": [round(float(np.nanpercentile(gsh, 2)), 1), round(float(np.nanpercentile(gsh, 98)), 1)]},
+                  "heatmap": "heatmap/{tile}.png", "ground": "ground/{tile}.png", "heatmap_cog": "heatmap/{tile}.tif",
+                  "ground_cog": "ground/{tile}.tif", "pmtiles": pmtiles},
+        "legend": legend, "colormaps": colormaps,
         "panel_default": {"tilt": A("panel.default_tilt"), "azimuth": A("panel.default_azimuth")},
         "assumptions_sha256": hashlib.sha256((SHARED / "assumptions.json").read_bytes()).hexdigest(),
         "sources": {"tmy": tmy_meta.get("source"), "pvgis_db": sun_meta["pvgis_db"],
-                    "attribution": ["Google Open Buildings v3 (CC BY 4.0)", "Open Buildings 2.5D Temporal (CC BY 4.0)",
-                                    "PVGIS © European Union"]},
+                    "attribution": (["Synthetic buildings (RoofRay demo generator)"] if area.source == "synthetic" else
+                                    ["Google Open Buildings v3 (CC BY 4.0)", "Open Buildings 2.5D Temporal (CC BY 4.0)"])
+                                   + ["PVGIS © European Union"]},
         "sizes_bytes": {"sun": sun_bytes, "chunks": chunk_bytes},
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2, default=str))
+    write_index(DATA / "export")
     return {"n_chunks": n_chunks, "sun_bytes": sun_bytes, "chunk_bytes": chunk_bytes, "pmtiles": pmtiles,
             "legend": manifest["legend"]}
