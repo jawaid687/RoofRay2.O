@@ -43,8 +43,8 @@ Each day ends with something demoable. Acceptance criteria in brackets.
 - [ ] Horizon angles (32 dirs) → SVF
 - [ ] **[shadow length test passes; binned vs unbinned < 1 %]**
 ### Day 3 — Irradiance + export
-- [ ] Per-roof-cell annual/monthly POA (horizontal + default tilt), shading-loss %
-- [ ] Export: buildings PMTiles, heatmap raster PMTiles, per-building chunks, area sun-table
+- [x] Per-roof-cell annual/monthly POA (horizontal + default tilt), shading-loss %
+- [~] Export: per-building chunks ✅, area sun-table ✅, buildings GeoJSON ✅ → PMTiles needs tippecanoe; heatmap raster PMTiles pending
 - [ ] `just pipeline-all` completes for all 4 areas **[timings logged]**
 ### Day 4 — Map + shade views
 - [ ] MapLibre + satellite basemap + deck.gl extruded buildings, 2D/3D toggle, area switcher

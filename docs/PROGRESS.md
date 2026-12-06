@@ -42,8 +42,40 @@ The checkpoint to resume from. **Next session: read this file first, then contin
 3. The area bboxes need refining from the map.
 4. Install tippecanoe and GDAL CLI before Day 3 export (needs sudo/apt).
 
-### Next steps (resume here)
+### Next steps (at checkpoint 1 — superseded by checkpoint 2)
 1. Fix test #2 above, then run `just test` and confirm everything is green.
 2. After EE auth: `just pipeline dhanmondi` through `shade`, then hand-check `data/fuse/dhanmondi/qa_floor_check.csv` (MAE → manifest).
 3. **Day 3:** `irradiance/` (Perez components via pvlib, IAM, SVF scaling, per-cell annual/monthly POA at 22°/180° + horizontal, shading loss), then `export/` (binary container writer per `shared/schemas/binary_container.md`, sun.bin, chunks, manifest, PMTiles).
 4. **Day 4:** `web/` scaffold (Vite + React + TS + MapLibre + deck.gl), then the TS NOAA solar position plus a pvlib fixture parity test.
+
+## Checkpoint 2 — 2026-12-07 (Day 3: irradiance + export, PMTiles pending)
+
+### Done
+- **Fixed** `test_pipeline_stages_end_to_end`: the bbox now sits inside one z15 tile, and the lone reference house was moved out of the tower's shadow. Both mistakes are logged in `docs/LESSONS.md`.
+- **`docs/LESSONS.md`** (new): mistakes log plus the "test every file right after writing it" rule. Read it after this file.
+- **`irradiance/poa.py`** + stage `irradiance`: per-sub-sample Perez (pvlib), ASHRAE IAM, SVF_h scaling, twilight isotropic diffuse, Dhaka-local months. The shadeable energy is folded into `W[n_patches, 12]`, and per-cell energy = `bits @ W` (chunked unpack + BLAS). The exact model is written in `SHADE_ENGINE.md §6` for the TS port.
+- **`export/binary.py`**: `roofray-bin` container writer/reader (4-byte alignment, LE, dtype whitelist).
+- **`export/artifacts.py`** + stage `export`: `sun.bin` (incl. `dni_extra`, `airmass` at the hour-mean sun vector), `chunks/{id}.bin` (`cell_ij` relative to the bbox top-left, footprint + 1 m setback usable ring), `buildings.geojson` (4326 + summary attributes), heatmap/ground COGs per tile, `manifest.json` (legend p2–p98, assumptions sha256, attribution, sizes).
+- `STAGES` is now the full chain: ingest → fuse → height → solar → shade → irradiance → export.
+
+### Measured / verified
+| Check | Result |
+|---|---|
+| Horizontal, b0 = 0, unshaded vs Σ GHI (clear-sky TMY) | 2202.1 vs 2206.7 kWh/m² (**−0.2 %**) ✅ |
+| Unshaded 22°/180° vs pvlib hourly Perez at the hour midpoint | within 1 % ✅ (clear-sky 2372 kWh/m²; +7.5 % over horizontal) |
+| Cell kernel vs brute-force bit loop | exact (1e-5) ✅ |
+| Irradiance cost, 592 k cells × 1,964 patches | **1.7 s** per tile (sweep is 14.5 s) |
+| e2e (synthetic): shaded house < 0.97 × lone house, chunk cell centres inside footprints, chunk cells sum = roof cells | ✅ |
+| pytest | **63 pass** |
+
+### Open / blocked
+1. **Earth Engine auth (user action)** — still not done: `cd pipeline && uv run earthengine authenticate`, then put `EE_PROJECT=<cloud project>` in `.env` at the repo root. No real area has been run yet.
+2. **tippecanoe** (needs sudo: `sudo apt install tippecanoe` or build from source). Without it, `buildings.pmtiles` is skipped and the manifest says so.
+3. **Heatmap raster PMTiles** not implemented: the COGs are in UTM. Options: add `rio-pmtiles` + Pillow (reproject to 3857, colour-map, WebP), or render the heatmap client-side from chunks. Decide on Day 4.
+4. Area bboxes still need refining from the map. `fuse.default_floors` is still `TO_VERIFY` (null), so `fuse` raises if a building has no height pixels.
+5. PVGIS DNI looked high (ERA5 bias). Review it when the real run happens (manifest records `pvgis_db`).
+
+### Next steps (resume here)
+1. EE auth → `just pipeline dhanmondi` (all 7 stages), then check `data/export/dhanmondi/manifest.json` sizes/legend and `qa_floor_check.csv`. Then `just pipeline-all` with timings (PLAN Day 3, last box).
+2. Install tippecanoe; decide on heatmap PMTiles (item 3 above).
+3. **Day 4:** `web/` scaffold (Vite + React + TS + MapLibre + deck.gl), TS `roofray-bin` reader (test against a Python-written fixture), TS NOAA solar position + pvlib fixture parity test (< 0.05°).

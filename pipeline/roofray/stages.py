@@ -23,7 +23,7 @@ from roofray.tiles import Grid, tile_grid, tile_key, tiles_for_bbox
 
 log = logging.getLogger(__name__)
 
-STAGES = ["ingest", "fuse", "height", "solar", "shade"]  # irradiance, export: day 3
+STAGES = ["ingest", "fuse", "height", "solar", "shade", "irradiance", "export"]
 
 
 # ---------- caching ----------
@@ -47,6 +47,13 @@ def _inputs(stage: str, area: Area) -> list[Path]:
         "height": [DATA / "fuse" / area.name / "buildings.parquet"],
         "solar": [raw / "tmy.parquet"],
         "shade": sorted((DATA / "height" / area.name).glob("*/*")) + [DATA / "solar" / area.name / "sun.npz"],
+        "irradiance": sorted((DATA / "shade" / area.name).glob("*/cells.npz"))
+        + sorted((DATA / "height" / area.name).glob("*/meta.json"))
+        + [DATA / "solar" / area.name / "sun.npz", raw / "tmy.parquet"],
+        "export": sorted((DATA / "irradiance" / area.name).glob("*/cells_irr.npz"))
+        + sorted((DATA / "shade" / area.name).glob("*/*"))
+        + [DATA / "irradiance" / area.name / "buildings_irr.parquet", DATA / "fuse" / area.name / "buildings.parquet",
+           DATA / "solar" / area.name / "sun.npz", raw / "tmy.parquet"],
     }[stage]
     return base + deps
 
@@ -209,3 +216,145 @@ def stage_shade(area: Area) -> dict:
             d.write(res.ground_sun_hours, 1)
         timings[k] = res.timings
     return {"tiles": timings}
+
+
+def stage_irradiance(area: Area) -> dict:
+    from roofray.config import A
+    from roofray.irradiance.poa import cell_irradiance, quantize_svf, sky_weights
+
+    sun = load_sun(area)
+    tmy = pd.read_parquet(DATA / "raw" / area.name / "tmy.parquet")
+    tilt, az = float(A("panel.default_tilt")), float(A("panel.default_azimuth"))
+    w_def = sky_weights(sun, tmy, tilt, az)
+    w_hor = sky_weights(sun, tmy, 0.0, 180.0)
+    out = stage_dir("irradiance", area.name)
+    np.savez(out / "weights.npz", tilt=tilt, azimuth=az, beam_def=w_def.beam_patch, sky_def=w_def.sky,
+             ground_def=w_def.ground, beam_hor=w_hor.beam_patch, sky_hor=w_hor.sky, ground_hor=w_hor.ground)
+
+    rows = []
+    for tdir in sorted(p for p in (DATA / "shade" / area.name).iterdir() if p.is_dir()):
+        z = np.load(tdir / "cells.npz")
+        meta = json.loads((DATA / "height" / area.name / tdir.name / "meta.json").read_text())
+        id_of = {int(k): v for k, v in meta["bid_map"].items()}
+        svf_u8 = quantize_svf(z["svf_h"])
+        ci = cell_irradiance(z["vis"], svf_u8, int(z["n_patches"]), w_def, w_hor)
+        np.savez(stage_dir("irradiance", area.name, tdir.name) / "cells_irr.npz", kwh_m2_yr=ci.annual,
+                 kwh_m2_yr_horiz=ci.annual_horiz, shading_loss=ci.shading_loss, monthly_kwh_m2=ci.monthly,
+                 svf_h_u8=svf_u8)
+        df = pd.DataFrame({"bidx": z["bidx"], "kwh": ci.annual, "kwh_h": ci.annual_horiz, "loss": ci.shading_loss})
+        g = df.groupby("bidx")
+        agg = pd.DataFrame({
+            "roof_cells": g.size(),
+            "kwh_m2_yr_mean": g["kwh"].mean(),
+            "kwh_m2_yr_p90": g["kwh"].quantile(0.9),
+            "kwh_m2_yr_horiz_mean": g["kwh_h"].mean(),
+            "shading_loss_mean": g["loss"].mean(),
+            "poa_mwh_yr": g["kwh"].sum() / 1000.0,
+        }).reset_index()
+        agg.insert(0, "id", [id_of[int(i)] for i in agg["bidx"]])
+        agg["tile_key"] = tdir.name
+        rows.append(agg.drop(columns="bidx"))
+    summary = pd.concat(rows, ignore_index=True) if rows else pd.DataFrame()
+    summary.to_parquet(out / "buildings_irr.parquet")
+    unshaded = float(w_def.unshaded_monthly().sum())
+    return {"buildings": len(summary), "unshaded_kwh_m2_yr_default": round(unshaded, 1),
+            "unshaded_kwh_m2_yr_horiz": round(float(w_hor.unshaded_monthly().sum()), 1),
+            "ghi_kwh_m2_yr": round(float(tmy["ghi"].sum()) / 1000.0, 1),
+            "median_kwh_m2_yr": round(float(summary["kwh_m2_yr_mean"].median()), 1) if len(summary) else None,
+            "median_shading_loss": round(float(summary["shading_loss_mean"].median()), 4) if len(summary) else None}
+
+
+def stage_export(area: Area) -> dict:
+    import shutil
+    import subprocess
+
+    from roofray.config import A
+    from roofray.export import binary
+    from roofray.export.artifacts import chunk, sun_blocks
+
+    out = DATA / "export" / area.name
+    if out.exists():
+        shutil.rmtree(out)  # export is fully derived; never leave stale chunks
+    for d in ("chunks", "heatmap", "ground"):
+        (out / d).mkdir(parents=True)
+
+    sun = load_sun(area)
+    raw = DATA / "raw" / area.name
+    tmy = pd.read_parquet(raw / "tmy.parquet")
+    tmy_meta = json.loads((raw / "tmy_meta.json").read_text()) if (raw / "tmy_meta.json").exists() else {}
+    lat, lon = area.centroid
+    sun_meta = {"area": area.name, "lat": lat, "lon": lon, "year_source": tmy_meta.get("source_years"),
+                "pvgis_db": (tmy_meta.get("inputs", {}).get("meteo_data", {}) or {}).get("radiation_db"),
+                "n_hours": len(sun.hours), "n_sub": sun.n_sub, "n_patches": sun.n_patches, "patch_dalt_deg": sun.dalt,
+                "engine_version": ENGINE_VERSION, "time_start_utc": sun.hours[0].isoformat()}
+    sun_bytes = binary.write(out / "sun.bin", "sun", sun_meta, sun_blocks(sun, tmy))
+
+    b = gpd.read_parquet(DATA / "fuse" / area.name / "buildings.parquet").set_index("id")
+    summary = pd.read_parquet(DATA / "irradiance" / area.name / "buildings_irr.parquet").set_index("id")
+    setback = float(A("layout.setback"))
+    n_chunks, chunk_bytes, kwh_all, gsh_all = 0, 0, [], []
+    for tdir in sorted(p for p in (DATA / "shade" / area.name).iterdir() if p.is_dir()):
+        k = tdir.name
+        z = np.load(tdir / "cells.npz")
+        irr = dict(np.load(DATA / "irradiance" / area.name / k / "cells_irr.npz"))
+        meta = json.loads((DATA / "height" / area.name / k / "meta.json").read_text())
+        gx0, gy_top = meta["origin_utm"]
+        id_of = {int(kk): v for kk, v in meta["bid_map"].items()}
+        cell_x = gx0 + z["cell_c"].astype(np.float64)
+        cell_y = gy_top - z["cell_r"].astype(np.float64)
+        order = np.argsort(z["bidx"], kind="stable")
+        uniq, starts = np.unique(z["bidx"][order], return_index=True)
+        for u, s0, s1 in zip(uniq, starts, list(starts[1:]) + [order.size]):
+            sel = order[s0:s1]
+            bid = id_of[int(u)]
+            cm, cb = chunk(bid, b.loc[bid], b.loc[bid, "geometry"], setback, cell_x[sel], cell_y[sel], z["vis"][sel],
+                           irr["svf_h_u8"][sel], {kk: irr[kk][sel] for kk in ("kwh_m2_yr", "shading_loss", "monthly_kwh_m2")},
+                           int(z["n_patches"]), ENGINE_VERSION)
+            chunk_bytes += binary.write(out / "chunks" / f"{bid}.bin", "chunk", cm, cb)
+            n_chunks += 1
+
+        r0, c0, r1, c1 = meta["core_px"]
+        hm = np.full((r1 - r0, c1 - c0), np.nan, np.float32)
+        hm[z["cell_r"] - r0, z["cell_c"] - c0] = irr["kwh_m2_yr"]
+        kwh_all.append(irr["kwh_m2_yr"])
+        tr = rasterio.transform.Affine(1, 0, gx0 + c0, 0, -1, gy_top - r0)
+        with rasterio.open(out / "heatmap" / f"{k}.tif", "w", driver="COG", width=c1 - c0, height=r1 - r0, count=1,
+                           dtype="float32", crs=meta["crs"], transform=tr, nodata=np.nan, compress="DEFLATE",
+                           predictor=3) as d:
+            d.write(hm, 1)
+        shutil.copy(tdir / "ground_sunhours.tif", out / "ground" / f"{k}.tif")
+        with rasterio.open(tdir / "ground_sunhours.tif") as d:
+            gsh_all.append(d.read(1).ravel()[::97])
+
+    gj = b.loc[summary.index, ["height_m", "height_conf", "geometry"]].join(summary.drop(columns="tile_key"))
+    gj = gpd.GeoDataFrame(gj, geometry="geometry", crs=b.crs).to_crs(4326).reset_index()
+    for c in gj.columns:
+        if gj[c].dtype.kind == "f":
+            gj[c] = gj[c].round(3)
+    gj.to_file(out / "buildings.geojson", driver="GeoJSON")
+
+    pmtiles = {"buildings": "skipped: tippecanoe not installed", "heatmap": "skipped: raster PMTiles not implemented"}
+    if shutil.which("tippecanoe"):
+        subprocess.run(["tippecanoe", "-o", str(out / "buildings.pmtiles"), "-Z13", "-z17", "-l", "buildings",
+                        "--force", "--no-tile-size-limit", str(out / "buildings.geojson")], check=True)
+        pmtiles["buildings"] = "buildings.pmtiles"
+
+    kwh = np.concatenate(kwh_all) if kwh_all else np.zeros(1)
+    gsh = np.concatenate(gsh_all) if gsh_all else np.zeros(1)
+    manifest = {
+        "area": area.name, "engine_version": ENGINE_VERSION, "bbox_wgs84": list(area.bbox_wgs84),
+        "tiles": sorted(p.stem for p in (out / "heatmap").glob("*.tif")), "n_buildings": len(gj), "n_chunks": n_chunks,
+        "files": {"sun": "sun.bin", "chunks": "chunks/{id}.bin", "buildings": "buildings.geojson",
+                  "heatmap": "heatmap/{tile}.tif", "ground": "ground/{tile}.tif", "pmtiles": pmtiles},
+        "legend": {"kwh_m2_yr": [round(float(np.percentile(kwh, 2)), 1), round(float(np.percentile(kwh, 98)), 1)],
+                   "ground_sun_hours": [round(float(np.percentile(gsh, 2)), 1), round(float(np.percentile(gsh, 98)), 1)]},
+        "panel_default": {"tilt": A("panel.default_tilt"), "azimuth": A("panel.default_azimuth")},
+        "assumptions_sha256": hashlib.sha256((SHARED / "assumptions.json").read_bytes()).hexdigest(),
+        "sources": {"tmy": tmy_meta.get("source"), "pvgis_db": sun_meta["pvgis_db"],
+                    "attribution": ["Google Open Buildings v3 (CC BY 4.0)", "Open Buildings 2.5D Temporal (CC BY 4.0)",
+                                    "PVGIS © European Union"]},
+        "sizes_bytes": {"sun": sun_bytes, "chunks": chunk_bytes},
+    }
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=2, default=str))
+    return {"n_chunks": n_chunks, "sun_bytes": sun_bytes, "chunk_bytes": chunk_bytes, "pmtiles": pmtiles,
+            "legend": manifest["legend"]}

@@ -93,6 +93,16 @@ For a panel with tilt β, azimuth A_p, AOI from `cos θ = cos z·cos β + sin z�
 
 Python uses `pvlib.irradiance.perez(..., return_components=True)`; TS ports the same equations and coefficient table. Parity test required.
 
+**Exact definition (implemented in `roofray/irradiance/poa.py`; the TS port must match):**
+- Perez is evaluated per **sub-sample** (that sub-sample's apparent zenith/azimuth, relative airmass Kasten-Young at that zenith) with the hour's DNI/DHI and `dni_extra` at the hour midpoint.
+- pvlib's `poa_isotropic` already includes `(1 + cos β)/2`, so the sky term is `(E_iso + E_hz) × SVF_h` (equivalent to `DHI(1−F1)·SVF_β`).
+- Sub-samples with the sun below the horizon (patch −1): beam = circumsolar = horizon = 0, `E_iso = DHI·(1 + cos β)/2` (twilight diffuse kept).
+- IAM is evaluated per sub-sample, clipped to [0, 1], and set to 0 when cos θ ≤ 0.
+- SVF_h is quantised to `uint8/255` before use (the shipped value).
+- Months for monthly totals are **Asia/Dhaka local** months.
+- Implementation: the shadeable energy `(DNI·cosθ + E_cs)·IAM·dt` is summed per (patch, month) into `W[n_patches, 12]`; cell energy = `bits @ W + SVF_h·Σ sky + Σ ground`.
+- Checked: horizontal, b0 = 0, unshaded → Σ GHI within 0.2 % (clear-sky); unshaded 22° tilt vs pvlib hourly Perez at the hour midpoint → within 1 %.
+
 ## 7. Temperature and DC/AC power
 
 - Cell temp, Faiman: `T_c = T_a + POA / (U0 + U1 · ws)`, U0 = 25.0, U1 = 6.84.

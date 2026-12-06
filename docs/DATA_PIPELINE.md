@@ -59,7 +59,7 @@ Cloud-Optimized GeoTIFF, EPSG:32646. Schema: `shared/schemas/height_tile.md`. **
 ### 4. `solar`
 - 15-min sun positions for the TMY year at area centroid (SPA).
 - Sky-patch binning (`SHADE_ENGINE.md §3`), patch table with mean sun vectors.
-- Output `sun_table.parquet` + `patches.parquet`.
+- Output (as built): `data/solar/<area>/sun.npz` (sun table + patch table).
 
 ### 5. `shade`
 Per tile: sweeps for every patch → roof-cell bitmasks; horizon angles → SVF; ground annual sun-hours raster. Backend CUDA or CPU.
@@ -67,6 +67,7 @@ Output `data/shade/<area>/<tile>/{cells.npz, ground_sunhours.tif}`.
 
 ### 6. `irradiance`
 Per roof cell: annual/monthly POA at default tilt and horizontal, shading loss. Per building: aggregates for vector tiles.
+Output (as built): `data/irradiance/<area>/weights.npz` (per-patch/month weights), `<tile>/cells_irr.npz` (`kwh_m2_yr, kwh_m2_yr_horiz, shading_loss, monthly_kwh_m2, svf_h_u8`), `buildings_irr.parquet` (`id, roof_cells, kwh_m2_yr_mean, kwh_m2_yr_p90, kwh_m2_yr_horiz_mean, shading_loss_mean, poa_mwh_yr, tile_key`).
 
 ### 7. `export`
 - `buildings.pmtiles` — tippecanoe (zoom 13–17) from GeoJSON with summary attributes.
@@ -74,6 +75,8 @@ Per roof cell: annual/monthly POA at default tilt and horizontal, shading loss. 
 - `sun.bin` — area sun table.
 - `chunks/{id}.bin` — per building.
 - `manifest.json`.
+
+As built (checkpoint 2): `data/export/<area>/{sun.bin, chunks/{id}.bin, buildings.geojson, heatmap/<tile>.tif (roof kWh/m²/yr, UTM COG), ground/<tile>.tif, manifest.json}`. PMTiles: `buildings.pmtiles` is built when `tippecanoe` is on PATH, otherwise the manifest records it as skipped; raster PMTiles (heatmap) is not implemented yet. The export dir is wiped and rebuilt on every run.
 
 ## Binary formats
 

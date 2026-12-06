@@ -24,7 +24,7 @@ def env(tmp_path, monkeypatch):
         monkeypatch.setattr(mod, "DATA", data)
     monkeypatch.setattr(stages, "AREAS_DIR", areas)
     # tiny bbox inside one z15 tile in Dhanmondi
-    a = Area(name="testarea", bbox_wgs84=(90.3740, 23.7440, 90.3760, 23.7460))
+    a = Area(name="testarea", bbox_wgs84=(90.3760, 23.7465, 90.3820, 23.7505))
     (areas / "testarea.yaml").write_text("name: testarea\n")
     return a, data
 
@@ -33,14 +33,14 @@ def _write_raw(a: Area, data):
     ext = stages.ingest_extent(a)
     raw = data / "raw" / a.name
     raw.mkdir(parents=True)
-    # a 60 m tower directly south of a 12 m house, plus a lone 9 m house
+    # a 60 m tower directly south of a 12 m house, plus a lone 9 m house ~290 m NE (only very low western sun is blocked)
     from pyproj import Transformer
 
     lat, lon = a.centroid
     cx, cy = (round(v) for v in Transformer.from_crs(4326, 32646, always_xy=True).transform(lon, lat))
     rects = {"house": (cx - 10, cy + 5, cx + 10, cy + 25, 12.0),
              "tower": (cx - 10, cy - 25, cx + 10, cy - 5, 60.0),
-             "lone": (cx + 60, cy - 10, cx + 80, cy + 10, 9.0)}
+             "lone": (cx + 240, cy + 140, cx + 260, cy + 160, 9.0)}
     H = np.zeros((ext.rows, ext.cols), np.float32)
     for x0, y0, x1, y1, h in rects.values():
         H[int(ext.y_top - y1):int(ext.y_top - y0), int(x0 - ext.x0):int(x1 - ext.x0)] = h
@@ -50,14 +50,21 @@ def _write_raw(a: Area, data):
     gdf = gpd.GeoDataFrame({"confidence": [0.9] * 3, "area_in_meters": [400.0] * 3},
                            geometry=[box(*r[:4]) for r in rects.values()], crs=32646).to_crs(4326)
     gdf.to_parquet(raw / "polygons.parquet")
-    pd.DataFrame({"ghi": [0.0]}).to_parquet(raw / "tmy.parquet")
+    import pvlib
+
+    from roofray.solar.sun import hour_starts
+
+    hours = hour_starts()
+    cs = pvlib.location.Location(*a.centroid).get_clearsky(hours + pd.Timedelta(minutes=30), model="ineichen")
+    pd.DataFrame({"ghi": cs["ghi"].to_numpy(), "dni": cs["dni"].to_numpy(), "dhi": cs["dhi"].to_numpy(),
+                  "temp": 25.0, "wind": 1.0}, index=hours).astype("float32").to_parquet(raw / "tmy.parquet")
     return rects
 
 
 def test_pipeline_stages_end_to_end(env):
     a, data = env
     _write_raw(a, data)
-    for s in ["fuse", "height", "solar", "shade"]:
+    for s in ["fuse", "height", "solar", "shade", "irradiance", "export"]:
         stages.run_stage(s, a)
     b = gpd.read_parquet(data / "fuse" / a.name / "buildings.parquet")
     assert sorted(b["height_m"].round().tolist()) == [9.0, 12.0, 60.0]
@@ -76,6 +83,39 @@ def test_pipeline_stages_end_to_end(env):
     with rasterio.open(tiles[0] / "ground_sunhours.tif") as d:
         gs = d.read(1)
     assert 4000 < np.percentile(gs, 50) < 4500  # open ground: ~all daylight hours
+
+    # irradiance: shaded house loses energy vs the lone house; per-building summary written
+    irr = np.load(data / "irradiance" / a.name / tiles[0].name / "cells_irr.npz")
+    assert irr["kwh_m2_yr"].shape == (z["vis"].shape[0],)
+    assert irr["kwh_m2_yr"][cell_h == 12].mean() < irr["kwh_m2_yr"][cell_h == 9].mean() * 0.97
+    assert irr["shading_loss"][cell_h == 12].mean() > irr["shading_loss"][cell_h == 9].mean() + 0.02
+    assert (irr["kwh_m2_yr_horiz"] < irr["kwh_m2_yr"]).mean() > 0.9  # south tilt beats flat almost everywhere
+    s = pd.read_parquet(data / "irradiance" / a.name / "buildings_irr.parquet")
+    assert set(s["id"]) == set(b["id"]) and (s["roof_cells"] > 300).all()
+
+    # export: one chunk per building, decodable, consistent with the irradiance outputs
+    from roofray.export.binary import read as read_bin
+
+    ex = data / "export" / a.name
+    man = json.loads((ex / "manifest.json").read_text())
+    assert man["n_chunks"] == 3 and man["tiles"] == [tiles[0].name]
+    hdr, sb = read_bin(ex / "sun.bin")
+    assert hdr["meta"]["n_patches"] == int(z["n_patches"]) and sb["ghi"].shape == (8760,)
+    tot = 0
+    for bid in b["id"]:
+        h, blk = read_bin(ex / "chunks" / f"{bid}.bin")
+        assert h["meta"]["n_cells"] == blk["vis"].shape[0] and h["meta"]["usable_utm"]
+        x0, y0 = h["meta"]["origin_utm"]
+        ij = blk["cell_ij"].astype(float)
+        fp = b.set_index("id").loc[bid, "geometry"].buffer(0.75)
+        import shapely
+
+        assert shapely.contains_xy(fp, x0 + ij[:, 0] + 0.5, y0 - ij[:, 1] - 0.5).all()
+        assert abs(h["meta"]["n_cells"] - b.set_index("id").loc[bid, "geometry"].area) < 0.1 * h["meta"]["n_cells"] + 5
+        tot += h["meta"]["n_cells"]
+    assert tot == z["vis"].shape[0]
+    gj = gpd.read_file(ex / "buildings.geojson")
+    assert len(gj) == 3 and "kwh_m2_yr_mean" in gj.columns and gj.crs.to_epsg() == 4326
 
     # caching: second run skips
     mtime = (tiles[0] / "cells.npz").stat().st_mtime
