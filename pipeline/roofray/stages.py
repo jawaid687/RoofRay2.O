@@ -197,7 +197,7 @@ def load_sun(area: Area):
 
 def stage_shade(area: Area) -> dict:
     from roofray.height.tile import read
-    from roofray.shade.engine import compute_shade
+    from roofray.shade.engine import compute_shade, grid_north_azimuth
 
     b = pd.read_parquet(DATA / "fuse" / area.name / "buildings.parquet", columns=["id", "tile_key", "in_area"])
     sun = load_sun(area)
@@ -208,17 +208,18 @@ def stage_shade(area: Area) -> dict:
         own = set(b.loc[(b["tile_key"] == k) & b["in_area"], "id"])
         own_idx = np.array([i for i, bid in ht.bid_map.items() if bid in own], dtype=np.uint32)
         r, c = np.nonzero(np.isin(ht.bid, own_idx))
-        res = compute_shade(ht.H, ht.bid, sun, ht.grid.core_px, (r.astype(np.int32), c.astype(np.int32)))
+        g = ht.grid
+        conv = grid_north_azimuth(g.x0 + g.cols / 2, g.y_top - g.rows / 2, g.epsg)
+        res = compute_shade(ht.H, ht.bid, sun, g.core_px, (r.astype(np.int32), c.astype(np.int32)), grid_north_deg=conv)
         out = stage_dir("shade", area.name, k)
         np.savez(out / "cells.npz", cell_r=res.cell_r, cell_c=res.cell_c, bidx=ht.bid[res.cell_r, res.cell_c],
                  vis=res.vis, svf_h=res.svf_h, n_patches=res.n_patches)
-        g = ht.grid
         r0, c0, r1, c1 = g.core_px
         with rasterio.open(out / "ground_sunhours.tif", "w", driver="COG", width=c1 - c0, height=r1 - r0, count=1,
                            dtype="float32", crs=f"EPSG:{g.epsg}", compress="DEFLATE", predictor=3, nodata=np.nan,
                            transform=rasterio.transform.Affine(1, 0, g.x0 + c0, 0, -1, g.y_top - r0)) as d:
             d.write(res.ground_sun_hours, 1)
-        timings[k] = res.timings
+        timings[k] = {**res.timings, "grid_north_deg": round(conv, 4)}
     return {"tiles": timings}
 
 

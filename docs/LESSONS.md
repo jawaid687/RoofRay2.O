@@ -54,3 +54,8 @@ Newest last. Keep entries short.
 
 - **What:** SHADE_ENGINE §3 said "per cell < 1 %". The test asserted only total and p95 (max was 6.3 %), and PROGRESS reported only p95.
 - **Rule:** if a test can't meet the spec's criterion as written, change the spec text with the measured reason in the same commit. Never weaken it only in the test.
+
+### 2026-12-07 — Sun azimuth (true north) used directly on the UTM grid
+
+- **What:** the sweep used SPA azimuth as a grid direction. In UTM 46N at Dhaka (2.6° west of the central meridian), grid north is rotated ~1.06° from true north, so every shadow was rotated ~1° (≈ 3 m at the tip of a 165 m shadow). The unit tests passed because they used synthetic grids with no CRS.
+- **Rule:** whenever an angle crosses from a geographic frame (true north) to a projected grid, apply the meridian convergence. Tests: `test_grid_convergence_rotates_shadow`. ENGINE_VERSION 0.3.0.

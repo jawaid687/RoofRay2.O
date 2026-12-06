@@ -18,6 +18,8 @@ s = ( sin A · cos α,  cos A · cos α,  sin α )
 
 Horizontal direction toward sun `u = (sin A, cos A)`. Shadow on flat ground from height h has length `L = h / tan α`, pointing along `−u`.
 
+**Grid vs true north.** Sun azimuths (SPA, `sun.bin`) are relative to **true** north. The height tile is a north-up **UTM grid**, whose grid north differs from true north by the meridian convergence (Dhaka, zone 46N: true north lies at grid azimuth **≈ +1.06°**). The sweep therefore uses `A_grid = A + grid_north_deg`, with `grid_north_deg = grid_north_azimuth(tile centre)` (`shade/engine.py`; varies < 0.02° across a tile). Ignoring it rotates every shadow by ~1°: ~3 m sideways at the tip of a 165 m winter shadow. Panel azimuths and POA math stay in true north. The browser computes shadows in a local true-north ENU frame, so it needs no correction.
+
 TMY timestamp convention: verify PVGIS `time(UTC)` stamps; treat each hourly value as the mean over its hour and sample the sun at `hh:07:30, :22:30, :37:30, :52:30` of that interval.
 
 ## 3. Sky-patch binning

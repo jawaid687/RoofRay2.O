@@ -42,6 +42,18 @@ class ShadeResult:
     timings: dict
 
 
+def grid_north_azimuth(x: float, y: float, epsg: int) -> float:
+    """Grid azimuth (deg, clockwise from grid north) of true north at UTM point (x, y)."""
+    from pyproj import Transformer
+
+    to_ll = Transformer.from_crs(epsg, 4326, always_xy=True)
+    to_xy = Transformer.from_crs(4326, epsg, always_xy=True)
+    lon, lat = to_ll.transform(x, y)
+    x1, y1 = to_xy.transform(lon, lat + 0.01)
+    x0, y0 = to_xy.transform(lon, lat)
+    return math.degrees(math.atan2(x1 - x0, y1 - y0))
+
+
 def roof_cells(bid: np.ndarray, core_px: tuple[int, int, int, int] | None = None) -> tuple[np.ndarray, np.ndarray]:
     mask = bid > 0
     if core_px is not None:
@@ -72,7 +84,10 @@ def compute_shade(
     sun: SunTable,
     core_px: tuple[int, int, int, int],
     cells: tuple[np.ndarray, np.ndarray] | None = None,
+    grid_north_deg: float = 0.0,
 ) -> ShadeResult:
+    """grid_north_deg: grid azimuth of true north at the tile (`grid_north_azimuth`). Sun azimuths are true;
+    the sweep runs on the UTM grid, so it uses `az_true + grid_north_deg` (≈ +1.06° in Dhaka, UTM 46N)."""
     get_backend()
     H = np.ascontiguousarray(H, dtype=np.float32)
     Z = receiver_heights(H, bid)
@@ -89,7 +104,7 @@ def compute_shade(
     t0 = time.perf_counter()
     for p in range(n_p):
         alt = math.radians(sun.patch_alt[p])
-        az = math.radians(sun.patch_az[p])
+        az = math.radians(sun.patch_az[p] + grid_north_deg)
         sweep_lit(H, Z, math.tan(alt), math.sin(az), math.cos(az), eps, lit)
         pack_bits(lit, cell_r, cell_c, vis, p)
         accumulate_lit(lit, ground, np.float32(hours[p]), r0, c0)

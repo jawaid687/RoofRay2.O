@@ -154,3 +154,35 @@ def test_sun_table_sanity():
     v = sun_vectors(sun.zenith[day], sun.azimuth[day])
     cosang = (v * sun.patch_vec[sun.patch[day]]).sum(1)
     assert np.degrees(np.arccos(np.clip(cosang, -1, 1))).max() < 2 * sun.dalt
+
+
+def test_grid_convergence_rotates_shadow():
+    """Sun azimuths are true; the UTM grid is rotated by the meridian convergence (~1.06° in Dhaka, zone 46).
+    A 60 m pole lit from true east must shade a receiver 150 m west and ~2.8 m north of it on the grid."""
+    from roofray.shade.engine import grid_north_azimuth
+    from roofray.solar.sun import SunTable
+
+    from pyproj import Transformer
+
+    x, y = Transformer.from_crs(4326, 32646, always_xy=True).transform(90.376, 23.746)
+    conv = grid_north_azimuth(x, y, 32646)
+    assert 1.0 < conv < 1.1, conv
+    n = 401
+    rc = n // 2
+    H = np.zeros((n, n), np.float32)
+    H[rc, rc] = 60.0
+    rows = np.arange(rc - 8, rc + 9, dtype=np.int32)
+    H[rows, rc - 150] = 1.0
+    bid = (H > 0).astype(np.uint32)
+    sun = SunTable(pd.DatetimeIndex(["2023-03-21"], tz="UTC"), np.zeros((1, 1)), np.zeros((1, 1)),
+                   np.zeros((1, 1), np.int16), sun_vectors(np.array([80.0]), np.array([90.0])), np.array([10.0]),
+                   np.array([90.0]), 2.0)
+    cells = (rows, np.full(rows.size, rc - 150, np.int32))
+
+    def shaded_rows(g):
+        res = compute_shade(H, bid, sun, (0, 0, n, n), cells, grid_north_deg=g)
+        return rows[unpack_bits(res.vis, 1)[:, 0] == 0]
+
+    expect = rc - 150 * math.tan(math.radians(conv))  # north = smaller row
+    assert abs(shaded_rows(0.0).mean() - rc) <= 1.0
+    assert abs(shaded_rows(conv).mean() - expect) <= 1.0, (shaded_rows(conv), expect)
