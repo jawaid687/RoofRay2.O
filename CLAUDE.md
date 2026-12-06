@@ -2,7 +2,7 @@
 
 Rooftop solar potential + physically-computed shade platform for Bangladesh (Dhaka pilot: Dhanmondi, Mirpur, Gulshan, Uttara). Hackathon project, 7-day build. Primary user: building owners.
 
-Read before working:
+Read before working (start with `docs/PROGRESS.md` — current checkpoint and next steps):
 - `docs/PLAN.md` — scope, 7-day checklist, backlog (what is in / out)
 - `docs/ARCHITECTURE.md` — system shape, data flow, static → dynamic path
 - `docs/SHADE_ENGINE.md` — the math. Source of truth for all solar/shade/irradiance formulas

@@ -1,0 +1,71 @@
+{
+  "_meta": {
+    "description": "Every physical/economic assumption used by pipeline and web. Each entry: value, unit, source, retrieved. Entries with status TO_VERIFY are placeholders and must be sourced before demo (FINANCE_MODEL.md §9).",
+    "schema_version": 1
+  },
+
+  "engine.z_eval_roof": {"value": 0.5, "unit": "m", "source": "docs/SHADE_ENGINE.md §1 (approx. panel mid-height on rack)", "retrieved": "2026-12-07"},
+  "engine.z_eval_ground": {"value": 0.0, "unit": "m", "source": "docs/SHADE_ENGINE.md §1", "retrieved": "2026-12-07"},
+  "engine.shade_epsilon": {"value": 0.05, "unit": "m", "source": "docs/SHADE_ENGINE.md §4 (numerical self-hit guard)", "retrieved": "2026-12-07"},
+  "engine.patch_dalt": {"value": 2.0, "unit": "deg", "source": "docs/SHADE_ENGINE.md §3; acceptance: binned vs exact annual beam < 1 %", "retrieved": "2026-12-07"},
+  "engine.patch_daz_max": {"value": 10.0, "unit": "deg", "source": "docs/SHADE_ENGINE.md §3 (azimuth bin cap near zenith)", "retrieved": "2026-12-07"},
+  "engine.n_sub": {"value": 4, "unit": "samples/hour", "source": "docs/SHADE_ENGINE.md §2 (15-min sub-samples)", "retrieved": "2026-12-07"},
+  "engine.horizon_dirs": {"value": 32, "unit": "count", "source": "docs/SHADE_ENGINE.md §5", "retrieved": "2026-12-07"},
+  "engine.horizon_radius": {"value": 300, "unit": "m", "source": "docs/SHADE_ENGINE.md §5 (100 m tower at 18° alt casts ~300 m)", "retrieved": "2026-12-07"},
+  "engine.min_sun_alt": {"value": 0.0, "unit": "deg", "source": "docs/SHADE_ENGINE.md §3 (daylight = altitude > 0)", "retrieved": "2026-12-07"},
+
+  "panel.default_tilt": {"value": 22, "unit": "deg", "source": "docs/SHADE_ENGINE.md §10 / PLAN.md (≈ latitude 23.8°N, slightly flattened)", "retrieved": "2026-12-07"},
+  "panel.default_azimuth": {"value": 180, "unit": "deg", "source": "south-facing, northern hemisphere", "retrieved": "2026-12-07"},
+  "layout.setback": {"value": 1.0, "unit": "m", "source": "docs/FINANCE_MODEL.md §2", "retrieved": "2026-12-07"},
+  "layout.min_sliver_width": {"value": 2.0, "unit": "m", "source": "docs/FINANCE_MODEL.md §2", "retrieved": "2026-12-07"},
+  "layout.max_shading_loss_best_roi": {"value": 0.15, "unit": "fraction", "source": "docs/FINANCE_MODEL.md §2 (Best ROI preset)", "retrieved": "2026-12-07"},
+
+  "albedo.roof": {"value": 0.25, "unit": "fraction", "source": "docs/SHADE_ENGINE.md §6 (concrete roof, typical)", "retrieved": "2026-12-07"},
+  "iam.ashrae_b0": {"value": 0.05, "unit": "-", "source": "ASHRAE IAM, pvlib.iam.ashrae default", "retrieved": "2026-12-07"},
+  "temp.faiman_u0": {"value": 25.0, "unit": "W/m²/K", "source": "pvlib.temperature.faiman default", "retrieved": "2026-12-07"},
+  "temp.faiman_u1": {"value": 6.84, "unit": "W·s/m³/K", "source": "pvlib.temperature.faiman default", "retrieved": "2026-12-07"},
+
+  "losses.soiling": {"value": 0.05, "unit": "fraction", "source": "docs/SHADE_ENGINE.md §7 (Dhaka dust; PVWatts default is 2 %)", "retrieved": "2026-12-07"},
+  "losses.wiring": {"value": 0.02, "unit": "fraction", "source": "PVWatts v5 default (NREL TP-6A20-62641)", "retrieved": "2026-12-07"},
+  "losses.mismatch": {"value": 0.02, "unit": "fraction", "source": "PVWatts v5 default (NREL TP-6A20-62641)", "retrieved": "2026-12-07"},
+  "losses.connections": {"value": 0.005, "unit": "fraction", "source": "PVWatts v5 default (NREL TP-6A20-62641)", "retrieved": "2026-12-07"},
+  "losses.nameplate": {"value": 0.01, "unit": "fraction", "source": "PVWatts v5 default (NREL TP-6A20-62641)", "retrieved": "2026-12-07"},
+  "losses.lid_poly": {"value": 0.015, "unit": "fraction", "source": "PVWatts v5 default (NREL TP-6A20-62641); poly only", "retrieved": "2026-12-07"},
+  "losses.availability": {"value": 0.01, "unit": "fraction", "source": "docs/SHADE_ENGINE.md §7", "retrieved": "2026-12-07"},
+  "inverter.efficiency": {"value": 0.965, "unit": "fraction", "source": "PVWatts v5 nominal inverter efficiency", "retrieved": "2026-12-07"},
+  "inverter.dc_ac_ratio": {"value": 1.15, "unit": "-", "source": "docs/SHADE_ENGINE.md §7", "retrieved": "2026-12-07"},
+  "inverter.standard_sizes_kw": {"value": [1, 2, 3, 3.6, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50], "unit": "kW", "source": "TO_VERIFY: BD market listings", "retrieved": null, "status": "TO_VERIFY"},
+  "bifacial.gain": {"value": 0.05, "unit": "fraction", "source": "docs/FINANCE_MODEL.md §1 (bright concrete, configurable)", "retrieved": "2026-12-07"},
+
+  "tariff.residential.slabs": {"value": null, "unit": "BDT/kWh", "source": "TO_VERIFY: BERC current residential tariff (DESCO/DPDC)", "retrieved": null, "status": "TO_VERIFY"},
+  "tariff.demand_charge": {"value": null, "unit": "BDT/kW/month", "source": "TO_VERIFY: BERC tariff order", "retrieved": null, "status": "TO_VERIFY"},
+  "tariff.vat": {"value": null, "unit": "fraction", "source": "TO_VERIFY: NBR / utility bill", "retrieved": null, "status": "TO_VERIFY"},
+  "tariff.escalation": {"value": null, "unit": "fraction/yr", "source": "TO_VERIFY: historical BERC tariff changes", "retrieved": null, "status": "TO_VERIFY"},
+  "netmetering.export_rate": {"value": null, "unit": "BDT/kWh", "source": "TO_VERIFY: SREDA Net Metering Guidelines (latest)", "retrieved": null, "status": "TO_VERIFY"},
+  "netmetering.settlement": {"value": null, "unit": "-", "source": "TO_VERIFY: SREDA Net Metering Guidelines", "retrieved": null, "status": "TO_VERIFY"},
+  "netmetering.max_ratio": {"value": null, "unit": "fraction of sanctioned load", "source": "TO_VERIFY: SREDA Net Metering Guidelines", "retrieved": null, "status": "TO_VERIFY"},
+
+  "cost.inverter": {"value": null, "unit": "BDT/kW", "source": "TO_VERIFY: BD installer quotes", "retrieved": null, "status": "TO_VERIFY"},
+  "cost.structure": {"value": null, "unit": "BDT/kWp", "source": "TO_VERIFY: BD installer quotes", "retrieved": null, "status": "TO_VERIFY"},
+  "cost.bos": {"value": null, "unit": "BDT/kWp", "source": "TO_VERIFY: BD installer quotes", "retrieved": null, "status": "TO_VERIFY"},
+  "cost.installation": {"value": null, "unit": "BDT/kWp", "source": "TO_VERIFY: BD installer quotes", "retrieved": null, "status": "TO_VERIFY"},
+  "cost.netmetering_fee": {"value": null, "unit": "BDT", "source": "TO_VERIFY: utility / SREDA", "retrieved": null, "status": "TO_VERIFY"},
+
+  "finance.discount_rate": {"value": null, "unit": "fraction/yr", "source": "TO_VERIFY: Bangladesh Bank policy / FDR rates", "retrieved": null, "status": "TO_VERIFY"},
+  "finance.inflation": {"value": null, "unit": "fraction/yr", "source": "TO_VERIFY: BBS CPI", "retrieved": null, "status": "TO_VERIFY"},
+  "finance.om_pct": {"value": null, "unit": "fraction of capex/yr", "source": "TO_VERIFY", "retrieved": null, "status": "TO_VERIFY"},
+  "finance.inverter_life": {"value": 12, "unit": "yr", "source": "docs/FINANCE_MODEL.md §6 default", "retrieved": "2026-12-07"},
+  "finance.horizon_years": {"value": 25, "unit": "yr", "source": "docs/FINANCE_MODEL.md §7", "retrieved": "2026-12-07"},
+
+  "grid.emission_factor": {"value": null, "unit": "tCO2/MWh", "source": "TO_VERIFY: IGES grid EF dataset / UNFCCC (expected 0.6–0.7)", "retrieved": null, "status": "TO_VERIFY"},
+  "load.monthly_profile": {"value": null, "unit": "weights (sum 1)", "source": "TO_VERIFY: Dhaka residential seasonal profile", "retrieved": null, "status": "TO_VERIFY"},
+  "fx.bdt_per_usd": {"value": null, "unit": "BDT/USD", "source": "TO_VERIFY: Bangladesh Bank", "retrieved": null, "status": "TO_VERIFY"},
+
+  "fuse.min_confidence": {"value": 0.70, "unit": "-", "source": "docs/DATA_PIPELINE.md §2", "retrieved": "2026-12-07"},
+  "fuse.min_area": {"value": 20, "unit": "m²", "source": "docs/DATA_PIPELINE.md §2", "retrieved": "2026-12-07"},
+  "fuse.erode": {"value": 1.0, "unit": "m", "source": "docs/DATA_PIPELINE.md §2", "retrieved": "2026-12-07"},
+  "fuse.presence_min": {"value": 0.5, "unit": "-", "source": "docs/DATA_PIPELINE.md §2", "retrieved": "2026-12-07"},
+  "fuse.height_clamp": {"value": [3, 200], "unit": "m", "source": "docs/DATA_PIPELINE.md §2", "retrieved": "2026-12-07"},
+  "fuse.floor_height": {"value": 3.0, "unit": "m", "source": "docs/DATA_PIPELINE.md §2", "retrieved": "2026-12-07"},
+  "fuse.default_floors": {"value": 4, "unit": "floors", "source": "TO_VERIFY: typical Dhaka residential; used only when no height pixels", "retrieved": null, "status": "TO_VERIFY"}
+}

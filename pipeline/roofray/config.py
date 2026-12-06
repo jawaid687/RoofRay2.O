@@ -1,0 +1,81 @@
+"""Paths, area configs and the shared assumptions file.
+
+Every physical/economic constant used by the pipeline is read through `A()` from
+`shared/assumptions.json` (CLAUDE.md rule 4) — no magic numbers in code.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+REPO = Path(__file__).resolve().parents[2]
+PIPELINE = REPO / "pipeline"
+SHARED = REPO / "shared"
+DATA = REPO / "data"
+AREAS_DIR = PIPELINE / "configs" / "areas"
+
+ENGINE_VERSION = "0.1.0"
+AREAS = ("dhanmondi", "mirpur", "gulshan", "uttara")
+
+
+@lru_cache(maxsize=1)
+def assumptions() -> dict[str, Any]:
+    with open(SHARED / "assumptions.json") as f:
+        return json.load(f)
+
+
+def A(key: str) -> Any:
+    """Value of an assumption. Raises if missing or still unsourced (value is null)."""
+    entry = assumptions().get(key)
+    if entry is None:
+        raise KeyError(f"assumption '{key}' not in shared/assumptions.json")
+    if entry["value"] is None:
+        raise ValueError(f"assumption '{key}' is not set yet ({entry.get('source')})")
+    return entry["value"]
+
+
+@lru_cache(maxsize=1)
+def panels() -> list[dict[str, Any]]:
+    with open(SHARED / "panels.json") as f:
+        return json.load(f)["panels"]
+
+
+@dataclass(frozen=True)
+class Area:
+    name: str
+    bbox_wgs84: tuple[float, float, float, float]
+    utm_epsg: int = 32646
+    tile_zoom: int = 15
+    buffer_m: float = 300.0
+    height_overrides: dict[str, float] = field(default_factory=dict)
+
+    @property
+    def centroid(self) -> tuple[float, float]:
+        """(lat, lon) of the bbox centre."""
+        x0, y0, x1, y1 = self.bbox_wgs84
+        return (y0 + y1) / 2, (x0 + x1) / 2
+
+
+def load_area(name: str) -> Area:
+    path = AREAS_DIR / f"{name}.yaml"
+    if not path.exists():
+        raise FileNotFoundError(f"no area config {path}")
+    with open(path) as f:
+        raw = yaml.safe_load(f)
+    raw["bbox_wgs84"] = tuple(float(v) for v in raw["bbox_wgs84"])
+    raw["height_overrides"] = raw.get("height_overrides") or {}
+    return Area(**raw)
+
+
+def stage_dir(stage: str, area: str, *parts: str) -> Path:
+    p = DATA / stage / area
+    for part in parts:
+        p = p / part
+    p.mkdir(parents=True, exist_ok=True)
+    return p

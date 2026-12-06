@@ -1,0 +1,39 @@
+[project]
+name = "roofray"
+version = "0.1.0"
+description = "RoofRay pipeline: height tiles, solar geometry, shade engine, irradiance, export"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "numpy>=2.0",
+    "numba>=0.60",
+    "pandas>=2.2",
+    "pvlib>=0.11",
+    "geopandas>=1.0",
+    "shapely>=2.0",
+    "pyproj>=3.6",
+    "rasterio>=1.4",
+    "pyarrow>=17",
+    "pyyaml>=6",
+    "typer>=0.12",
+    "requests>=2.32",
+]
+
+[project.optional-dependencies]
+ee = ["earthengine-api>=1.0"]
+
+[project.scripts]
+roofray = "roofray.cli:app"
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-benchmark>=4"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["roofray"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

@@ -1,0 +1,16 @@
+{
+  "_meta": {
+    "description": "Generic panel catalogue (no brands). Electrical/size values are typical datasheet figures (docs/FINANCE_MODEL.md §1). Prices TO_VERIFY on day 6 from BD market sources.",
+    "schema_version": 1
+  },
+  "panels": [
+    {"id": "poly_335", "name": "Polycrystalline (budget)", "p_stc_w": 335, "length_m": 1.956, "width_m": 0.992, "efficiency": 0.173, "gamma_p_pct_per_c": -0.40, "degradation_pct_per_yr": 0.70, "bifacial": false, "lid": true,
+     "price_bdt_per_w": null, "source": "TO_VERIFY", "retrieved": null},
+    {"id": "perc_545", "name": "Mono PERC", "p_stc_w": 545, "length_m": 2.279, "width_m": 1.134, "efficiency": 0.211, "gamma_p_pct_per_c": -0.35, "degradation_pct_per_yr": 0.55, "bifacial": false, "lid": false,
+     "price_bdt_per_w": null, "source": "TO_VERIFY", "retrieved": null},
+    {"id": "topcon_580", "name": "N-type TOPCon", "p_stc_w": 580, "length_m": 2.278, "width_m": 1.134, "efficiency": 0.224, "gamma_p_pct_per_c": -0.30, "degradation_pct_per_yr": 0.40, "bifacial": false, "lid": false,
+     "price_bdt_per_w": null, "source": "TO_VERIFY", "retrieved": null},
+    {"id": "topcon_bi_580", "name": "Bifacial TOPCon", "p_stc_w": 580, "length_m": 2.278, "width_m": 1.134, "efficiency": 0.224, "gamma_p_pct_per_c": -0.30, "degradation_pct_per_yr": 0.40, "bifacial": true, "lid": false,
+     "price_bdt_per_w": null, "source": "TO_VERIFY", "retrieved": null}
+  ]
+}

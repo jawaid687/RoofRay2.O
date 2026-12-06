@@ -1,0 +1,7 @@
+name: dhanmondi
+# Approximate ~1.5 x 1.7 km box around the neighbourhood centre. TODO: refine from the map (day 1).
+bbox_wgs84: [90.3680, 23.7380, 90.3830, 23.7530]   # [lon_min, lat_min, lon_max, lat_max]
+utm_epsg: 32646
+tile_zoom: 15
+buffer_m: 300
+height_overrides: {}        # building_id: height_m (dev/demo only)
