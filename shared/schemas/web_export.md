@@ -23,18 +23,19 @@ Rebuilt from every `*/manifest.json` by `stages.refresh_index()`, which `roofray
 
 ## `manifest.json` (fields the web uses)
 
-| Field                           | Meaning                                                                                                 |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `area`, `engine_version`        |                                                                                                         |
-| `synthetic`                     | `true` → buildings are generated (demo), the UI must say so                                             |
-| `bbox_wgs84`, `centroid_latlon` | area bbox `[lon0, lat0, lon1, lat1]`; centroid `[lat, lon]` (also the local ENU origin for shadow math) |
-| `tiles`                         | z15 tile keys `15_x_y`                                                                                  |
-| `legend.kwh_m2_yr`              | `[lo, hi]`: colour-ramp domain of `heatmap/*.png` (p2–p98 of roof cells)                                |
-| `legend.ground_sun_hours`       | `[lo, hi]` for `ground/*.png`                                                                           |
-| `colormaps`                     | `{ "heatmap": "<name>", "ground": "<name>" }`, keys into `shared/colormaps.json`                        |
-| `files`                         | relative paths / templates                                                                              |
-| `panel_default`                 | `{tilt, azimuth}` the heatmap was computed for                                                          |
-| `sources.attribution`           | strings to show in the map attribution                                                                  |
+| Field                           | Meaning                                                                                                  |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `area`, `engine_version`        |                                                                                                          |
+| `synthetic`                     | `true` → buildings are generated (demo), the UI must say so                                              |
+| `bbox_wgs84`, `centroid_latlon` | area bbox `[lon0, lat0, lon1, lat1]`; centroid `[lat, lon]` (also the local ENU origin for shadow math)  |
+| `tiles`                         | z15 tile keys `15_x_y`                                                                                   |
+| `utm_epsg`                      | EPSG code of the UTM grid of chunk coordinates (`footprint_utm`, `usable_utm`, `origin_utm`), e.g. 32646 |
+| `legend.kwh_m2_yr`              | `[lo, hi]`: colour-ramp domain of `heatmap/*.png` (p2–p98 of roof cells)                                 |
+| `legend.ground_sun_hours`       | `[lo, hi]` for `ground/*.png`                                                                            |
+| `colormaps`                     | `{ "heatmap": "<name>", "ground": "<name>" }`, keys into `shared/colormaps.json`                         |
+| `files`                         | relative paths / templates                                                                               |
+| `panel_default`                 | `{tilt, azimuth}` the heatmap was computed for                                                           |
+| `sources.attribution`           | strings to show in the map attribution                                                                   |
 
 ## `buildings.geojson`
 

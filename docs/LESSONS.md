@@ -129,3 +129,8 @@ Newest last. Keep entries short.
 
 - **What:** `Player.load()` reset the position to 0, but the loop awaiting the previous frame then wrote `next = i + 1` over it, so the next schedule started part-way and skipped frames. The same shape existed in the scrub loop (a late frame from the old area after an area switch). The tests never reset mid-frame.
 - **Rule:** any state an `await` continuation writes must be re-validated after the await (same schedule / same area / same generation) before writing. Test resets and switches while a call is in flight, using a fake with a manual gate.
+
+### 2026-12-09 — Parity test read a nested fixture array as flat
+
+- **What:** the energy fixture stored each panel's bits as `[cell][word]` (`ndarray.tolist()` of a 2-D array); the test did `Uint32Array.from(vis)`, which turned every row into 0 (NaN → 0), so all 8 parity cases failed by 40–80 %. The model was right; the test input was wrong.
+- **Rule:** when a fixture carries an n-D array, write its shape in the TS interface type (`number[][]`, with a comment naming the axes) and flatten it explicitly. A parity test failing by tens of percent in every case points to the input decoding before the model.

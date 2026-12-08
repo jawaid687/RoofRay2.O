@@ -5,6 +5,11 @@
 - `solar_position.json`: pvlib SPA (nrel_numpy) apparent zenith/azimuth for Dhaka over a year → TS NOAA < 0.05°.
 - `colormap.json`: Python `colorize` RGBA for each `shared/colormaps.json` ramp → TS colormap identical.
 - `tiles.json`: `tiles.tile_bounds_lonlat` for z15 keys across the Dhaka pilot areas → TS `map/tiles.ts` identical.
+- `energy_sun.bin` + `energy.json`: the demo area's `sun.bin` (needs `just pipeline demo` first) and Python
+  `irradiance/energy.system_energy` results for panels built from real demo chunk cells → TS energy < 0.5 %.
+- `chunk_sample.bin` + `chunk_sample.json`: one demo chunk (the energy fixture's median-shaded building) and
+  pyproj lon/lat of its first cell centre and footprint vertices → TS `roof/roof.ts` (cell_ij convention + UTM).
+- `utm.json`: pyproj EPSG:4326 ↔ EPSG:32646 for points over Dhaka (and the zone edges) → TS `geo/utm.ts`.
 - `container.bin` + `container.json`: a roofray-bin container written by `export/binary.py` and the values the TS
   reader must decode (all allowed dtypes, multi-dim shapes, a misaligned float64).
 """
@@ -21,6 +26,7 @@ from roofray.config import REPO, load_area
 from roofray.export import binary
 
 OUT = REPO / "web" / "src" / "__fixtures__"
+DATA_EXPORT_DEMO = REPO / "data" / "export" / "demo"
 
 
 def solar_position() -> dict:
@@ -80,11 +86,87 @@ def tile_samples() -> dict:
     return {k: list(tile_bounds_lonlat(*parse_tile_key(k))) for k in sorted(keys)}
 
 
+def energy_samples() -> tuple[bytes, dict]:
+    """Reference system energy (SHADE_ENGINE.md §7) for real demo cells, several orientations / panel types."""
+    from roofray.config import SHARED
+    from roofray.irradiance.energy import PanelSpec, SunInputs, inverter_ac_w, panel_cells, system_energy
+
+    exp = DATA_EXPORT_DEMO
+    if not (exp / "sun.bin").exists():
+        raise SystemExit("energy fixture needs data/export/demo: run `just pipeline demo` first")
+    sun_bytes = (exp / "sun.bin").read_bytes()
+    head, blocks = binary.decode(sun_bytes)
+    sun = SunInputs.from_blocks(blocks, head["meta"]["time_start_utc"])
+    catalogue = {p["id"]: p for p in json.loads((SHARED / "panels.json").read_text())["panels"]}
+
+    chunks = []
+    for f in sorted((exp / "chunks").glob("*.bin")):
+        h, b = binary.decode(f.read_bytes())
+        if b["vis"].shape[0] >= 48:
+            chunks.append((float(b["shading_loss"].mean()), f.stem, b))
+    chunks.sort(key=lambda c: c[0])
+    picks = [chunks[0], chunks[len(chunks) // 2], chunks[-1]]  # least, median, most shaded
+
+    # (pick, tilt, azimuth, panel, forced AC rating or None = auto): LID, bifacial, flat, north-facing, clipping
+    setups = [(0, 22, 180, "perc_545", None), (0, 10, 135, "poly_335", None), (0, 60, 90, "perc_545", 1000.0),
+              (1, 35, 250, "topcon_bi_580", None), (1, 0, 180, "topcon_580", None), (1, 5, 0, "poly_335", None),
+              (2, 22, 180, "perc_545", None), (2, 60, 90, "perc_545", 1000.0)]
+    n_patches = int(head["meta"]["n_patches"])
+    groups = [np.arange(g * 8, g * 8 + 8) for g in range(6)]  # 6 panels of 8 cells each
+    cases = []
+    for pick, tilt, az, pid, ac in setups:
+        loss, bid, b = picks[pick]
+        panels = [panel_cells(b["vis"][g], b["svf_h"][g], n_patches) for g in groups]
+        spec = PanelSpec.from_catalogue(catalogue[pid])
+        ac_w = inverter_ac_w(len(panels) * spec.p_stc_w / 1000.0) if ac is None else ac
+        r = system_energy(sun, tilt, az, panels, spec, ac_w)
+        cases.append({"chunk": bid, "chunk_shading_loss": loss, "tilt": tilt, "azimuth": az, "panel": pid,
+                      "ac_rated_w": ac_w,
+                      "cells": [{"vis": b["vis"][g].tolist(), "svf_u8": b["svf_h"][g].tolist()} for g in groups],
+                      "monthly_ac_kwh": r.monthly_ac_kwh.tolist(), "annual_ac_kwh": r.annual_ac_kwh,
+                      "annual_dc_kwh": r.annual_dc_kwh, "panel_dc_kwh": r.panel_dc_kwh.tolist(),
+                      "panel_poa_kwh_m2": r.panel_poa_kwh_m2.tolist()})
+    _, mid_id, _ = picks[1]
+    return sun_bytes, {"sample_chunk": mid_id, "sun": "energy_sun.bin", "time_start_utc": head["meta"]["time_start_utc"], "cases": cases}
+
+
+def chunk_sample(data: bytes) -> dict:
+    from pyproj import Transformer
+
+    head, b = binary.decode(data)
+    m = head["meta"]
+    tr = Transformer.from_crs(32646, 4326, always_xy=True)
+    i, j = (int(v) for v in b["cell_ij"][0])
+    x0, y0 = m["origin_utm"]
+    cell0 = tr.transform(x0 + i + 0.5, y0 - j - 0.5)
+    fp = [list(tr.transform(x, y)) for x, y in m["footprint_utm"]]
+    return {"id": m["id"], "n_cells": m["n_cells"], "cell0_lonlat": list(cell0), "footprint_lonlat": fp,
+            "kwh_m2_yr_mean": float(b["kwh_m2_yr"].mean()), "shading_loss_mean": float(b["shading_loss"].mean())}
+
+
+def utm_samples() -> dict:
+    from pyproj import Transformer
+
+    rng = np.random.default_rng(5)
+    lon = np.concatenate([rng.uniform(90.2, 90.6, 200), [90.0, 96.0, 93.0, 90.379]])
+    lat = np.concatenate([rng.uniform(23.6, 23.95, 200), [23.75, 23.75, 0.5, 23.7501]])
+    x, y = Transformer.from_crs(4326, 32646, always_xy=True).transform(lon, lat)
+    return {"epsg": 32646, "lon": lon.tolist(), "lat": lat.tolist(), "x": np.asarray(x).tolist(),
+            "y": np.asarray(y).tolist()}
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "solar_position.json").write_text(json.dumps(solar_position(), separators=(",", ":")))
     (OUT / "colormap.json").write_text(json.dumps(colormap_samples(), separators=(",", ":")))
     (OUT / "tiles.json").write_text(json.dumps(tile_samples(), indent=1))
+    (OUT / "utm.json").write_text(json.dumps(utm_samples()))
+    sun_bytes, energy = energy_samples()
+    (OUT / "energy_sun.bin").write_bytes(sun_bytes)
+    (OUT / "energy.json").write_text(json.dumps(energy, separators=(",", ":")))
+    chunk_bytes = (DATA_EXPORT_DEMO / "chunks" / f"{energy['sample_chunk']}.bin").read_bytes()
+    (OUT / "chunk_sample.bin").write_bytes(chunk_bytes)
+    (OUT / "chunk_sample.json").write_text(json.dumps(chunk_sample(chunk_bytes)))
     data, expect = container()
     (OUT / "container.bin").write_bytes(data)
     (OUT / "container.json").write_text(json.dumps(expect, ensure_ascii=False))

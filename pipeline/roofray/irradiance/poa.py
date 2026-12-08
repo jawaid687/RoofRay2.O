@@ -70,25 +70,9 @@ def sky_weights(sun: SunTable, tmy: pd.DataFrame, tilt: float, azimuth: float,
     dhi = tmy["dhi"].to_numpy(np.float64)
     mid = sun.hours + pd.Timedelta(minutes=30)
     dni_extra = np.asarray(pvlib.irradiance.get_extra_radiation(mid), dtype=np.float64)
-
-    zen = sun.zenith.astype(np.float64)
-    az = sun.azimuth.astype(np.float64)
     up = sun.patch >= 0
+    S, D, G = poa_components(sun.zenith, sun.azimuth, up, ghi, dni, dhi, dni_extra, tilt, azimuth, albedo, b0)
     rep = lambda x: np.repeat(x[:, None], n_sub, axis=1)  # noqa: E731  hour → sub-samples
-
-    cos_t = np.asarray(pvlib.irradiance.aoi_projection(tilt, azimuth, zen, az))
-    am = np.where(up, pvlib.atmosphere.get_relative_airmass(np.where(up, zen, 0.0), model="kastenyoung1989"), np.nan)
-    comp = pvlib.irradiance.perez(tilt, azimuth, rep(dhi), rep(dni), rep(dni_extra), zen, az, am,
-                                  model="allsitescomposite1990", return_components=True)
-    e_iso = np.nan_to_num(np.asarray(comp["poa_isotropic"]))
-    e_cs = np.nan_to_num(np.asarray(comp["poa_circumsolar"]))
-    e_hz = np.nan_to_num(np.asarray(comp["poa_horizon"]))
-
-    iam = iam_ashrae(cos_t, b0)
-    S = np.where(up, (rep(dni) * np.maximum(cos_t, 0.0) + e_cs) * iam, 0.0)
-    view_sky = (1.0 + np.cos(np.radians(tilt))) / 2.0
-    D = np.where(up, e_iso + e_hz, rep(dhi) * view_sky)
-    G = ghi * albedo * (1.0 - np.cos(np.radians(tilt))) / 2.0
 
     month = local_month(sun.hours)
     beam = np.zeros((sun.n_patches, 12))
@@ -97,6 +81,33 @@ def sky_weights(sun: SunTable, tmy: pd.DataFrame, tilt: float, azimuth: float,
     sky = np.bincount(month, weights=D.sum(axis=1) * dt, minlength=12)
     ground = np.bincount(month, weights=G * n_sub * dt, minlength=12)
     return SkyWeights(float(tilt), float(azimuth), beam, sky, ground)
+
+
+def poa_components(zenith: np.ndarray, azimuth: np.ndarray, up: np.ndarray, ghi: np.ndarray, dni: np.ndarray,
+                   dhi: np.ndarray, dni_extra: np.ndarray, tilt: float, panel_az: float, albedo: float,
+                   b0: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Per-sub-sample irradiance terms (W/m²) for one orientation (module docstring).
+
+    zenith/azimuth/up: [n_hours, n_sub]; ghi/dni/dhi/dni_extra: [n_hours].
+    Returns S (shadeable, × bit), D (sky diffuse, × SVF_h), both [n_hours, n_sub], and G (ground, [n_hours]).
+    """
+    n_sub = zenith.shape[1]
+    rep = lambda x: np.repeat(np.asarray(x, np.float64)[:, None], n_sub, axis=1)  # noqa: E731
+    zen = np.asarray(zenith, np.float64)
+    az = np.asarray(azimuth, np.float64)
+    cos_t = np.asarray(pvlib.irradiance.aoi_projection(tilt, panel_az, zen, az))
+    am = np.where(up, pvlib.atmosphere.get_relative_airmass(np.where(up, zen, 0.0), model="kastenyoung1989"), np.nan)
+    comp = pvlib.irradiance.perez(tilt, panel_az, rep(dhi), rep(dni), rep(dni_extra), zen, az, am,
+                                  model="allsitescomposite1990", return_components=True)
+    e_iso = np.nan_to_num(np.asarray(comp["poa_isotropic"]))
+    e_cs = np.nan_to_num(np.asarray(comp["poa_circumsolar"]))
+    e_hz = np.nan_to_num(np.asarray(comp["poa_horizon"]))
+    iam = iam_ashrae(cos_t, b0)
+    S = np.where(up, (rep(dni) * np.maximum(cos_t, 0.0) + e_cs) * iam, 0.0)
+    view_sky = (1.0 + np.cos(np.radians(tilt))) / 2.0
+    D = np.where(up, e_iso + e_hz, rep(dhi) * view_sky)
+    G = np.asarray(ghi, np.float64) * albedo * (1.0 - np.cos(np.radians(tilt))) / 2.0
+    return S, D, G
 
 
 def iam_ashrae(cos_t: np.ndarray, b0: float) -> np.ndarray:

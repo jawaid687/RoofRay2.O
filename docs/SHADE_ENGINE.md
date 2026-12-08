@@ -118,6 +118,15 @@ Python uses `pvlib.irradiance.perez(..., return_components=True)`; TS ports the 
 
 Hourly energy = mean over the 4 sub-samples × 1 h.
 
+**Exact definition (implemented in `roofray/irradiance/energy.py`; TS port `web/src/energy/model.ts` must match):**
+
+- A panel covers roof cells (cell centres inside its footprint on the roof). It is reduced to `v̄[patch]` = mean of the covered cells' bits and `s̄` = mean of their uint8 SVF_h / 255.
+- Per sub-sample: `POA = S·v̄[patch] + D·s̄ + G` with S, D, G from §6 (`poa.poa_components`; the v̄ term is 0 when the patch is −1).
+- Temperature and DC are evaluated **per sub-sample** (not on the hourly mean POA): Faiman with the hour's air temperature and wind; `P_dc = P_stc · POA/1000 · (1 + γ_P (T_c − 25))`, clipped at 0 (pvlib `pvwatts_dc`).
+- System: `P_dc,sys = Σ_panels P_dc · Π(1 − loss_i) · (1 + g_bif)` (LID only for panels with `lid`, gain only for bifacial); `P_ac = min(η_inv · P_dc,sys, P_ac,rated)` per sub-sample; hourly kWh = mean of the sub-samples × 1 h; months are Asia/Dhaka local months.
+- Inverter rating: smallest `inverter.standard_sizes_kw` ≥ kWp / `inverter.dc_ac_ratio`; above the largest size, as many of the largest as needed.
+- Parity (`web/src/energy/model.test.ts`, fixture `energy.json` from real demo cells: 8 cases, LID, bifacial, flat, north-facing, clipped, up to 50 % shaded): the worst annual relative error is **2e-16** (same float64 arithmetic). Check: an unshaded panel's POA equals the pipeline's `kwh_m2_yr` for its cells, and the demo TMY gives 1,478 kWh/kWp/yr at 22°/180°. Speed (node, Ryzen 7 7700): orientation terms 4 ms, 100 panels 13 ms.
+
 ## 8. Analytic shadow polygons (live views)
 
 LOD1 prisms make exact vector shadows cheap. For building A (footprint F_A, height h_A), sun (A, α), and a receiving plane at height z < h_A:

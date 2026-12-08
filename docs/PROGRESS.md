@@ -284,3 +284,36 @@ Unchanged: Earth Engine auth (user action), tippecanoe/GDAL (sudo, not blocking)
 ### Open / blocked
 
 Unchanged: Earth Engine auth (user action), tippecanoe/GDAL (sudo, not blocking), area bboxes, `fuse.default_floors` TO_VERIFY, PVGIS DNI review, CUDA toolkit (GPU backend deferred).
+
+## Checkpoint 7 — 2026-12-09 (Day 5, partial: energy model + parity, UTM, roof + layout engine; no UI yet)
+
+### Done
+
+- **Python reference energy model** `roofray/irradiance/energy.py`: `SunInputs.from_blocks` (exactly the `sun.bin` the browser reads), `panel_cells` (v̄ per patch, s̄), `system_energy` (per-sub-sample POA → Faiman → PVWatts DC → losses/bifacial → inverter clip, Dhaka-local months), `loss_factor`, `inverter_ac_w`. `poa.py` refactored: `poa_components()` (S, D, G per sub-sample) shared by `sky_weights` and the energy model. Spec: SHADE_ENGINE §7 "Exact definition". Tests: `tests/test_energy.py` (hand-computed sub-samples, losses, clipping, shading, month boundary at UTC+6).
+- **TS energy model** `web/src/energy/`: `perez.ts` (line-by-line pvlib 0.16 Perez incl. its zeroing rules, AOI, Kasten-Young, ASHRAE IAM), `model.ts` (`sunInputs`, `orientation`, `panelCells` from packed bits, `panelDc`, `systemEnergy`, `systemFromDc`, `lossFactor`, `inverterAcW`). **Parity: worst annual error 2e-16** on 8 real-cell cases (spec < 0.5 %). Bench (`BENCH=1`, `model.bench.test.ts`): orientation 4 ms + 100 panels 13 ms, so a worker is optional for single layouts.
+- **UTM in TS** `web/src/geo/utm.ts` (Krüger n⁶, Karney 2011): vs pyproj, forward 2.5e-6 mm, inverse < 1e-9°.
+- **Manifest `utm_epsg`** (schema `web_export.md` first), ENGINE_VERSION **0.3.3**, demo rebuilt.
+- **Roof** `web/src/roof/roof.ts`: `roofFromChunk` (cells, footprint, usable → local true-north frame), `cellCornersLonLat` (display squares), `roofStats` (roof/usable area, mean kWh/m², shading loss mean/p90).
+- **Layout** `web/src/roof/layout.ts`: `rowPitch`, `rectInPolygon` (centre + Liang–Barsky edge test), `candidateGrid` (4×4 offsets), `cellsUnderSlots` (bucket index), `candidates` (per-slot POA, shading loss, DC, est. AC), `applyPreset` max / roi / match. FINANCE_MODEL §2 "Implementation" paragraph. Tests `layout.test.ts`: pitch by hand, notch case, exact 95-slot rectangle, rotated L no-overlap, brute-force cell lookup, presets on a half-shaded roof, real demo chunk vs pyproj and panel POA = mean cell heatmap (< 1e-4).
+- **New assumptions:** `layout.panel_gap`, `layout.pitch_date`, `layout.pitch_hours`, `layout.offset_steps`, `layout.min_cells_per_m2`.
+- **Fixtures** (`uv run python -m roofray.web_fixtures`, now needs `just pipeline demo` first): `energy.json` + `energy_sun.bin` (620 KB), `chunk_sample.bin/json`, `utm.json`.
+
+| Check                | Result                                                         |
+| -------------------- | -------------------------------------------------------------- |
+| pytest               | **77 passed**                                                  |
+| vitest / tsc         | **91 passed**, 2 skipped (benches) / clean                     |
+| Demo unshaded system | 1,478 kWh/kWp/yr (22°/180°, PERC, PVGIS-ERA5 TMY, 11 % losses) |
+| Demo roof 98cd…      | 389 cells, 68 PERC slots, pitch 3.25 m (test suns, not 21 Dec) |
+
+### Not done yet (resume here — Day 5 continued)
+
+1. **Roof worker + protocol** (`roof/roof.worker.ts`, client with the ShadowClient failure path): load sun.bin once per area, chunk per building, compute pitch suns from `solarPosition.ts` at `layout.pitch_date`/`pitch_hours` (year of `sun.bin`), candidates for all 4 panel types, presets.
+2. **Store/UI:** building click → select (`selectedBuilding`), roof cell heatmap layer (`cellCornersLonLat`, z = roof height in 3D), usable outline, panel rectangles coloured by shading loss, roof panel in `Panel.tsx` (area, usable, shading loss, max panels, kWp, kWh/yr, specific yield, monthly), preset buttons + target kWh input, tilt slider.
+3. **Catalogue switcher + "next best":** rank by annual kWh (Match preset: by fewest kWp) until IRR exists (Day 6); say so in the UI.
+4. Python `layout_ref` is still empty (the energy model is the parity-tested part; the layout is TS-only, tested in vitest).
+5. Known limitation: `usable_utm` drops footprint holes (`_ring` = exterior only); the min-cells rule rejects slots over courtyards. Better: export holes (schema change).
+6. Carried over: panel scroll at ≤ 820 px, 2.3 MB bundle, 1,964 → 1,965 patches.
+
+### Open / blocked
+
+Unchanged from checkpoint 6.

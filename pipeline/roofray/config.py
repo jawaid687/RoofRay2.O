@@ -20,7 +20,7 @@ SHARED = REPO / "shared"
 DATA = REPO / "data"
 AREAS_DIR = PIPELINE / "configs" / "areas"
 
-ENGINE_VERSION = "0.3.2"  # 0.3.2: export geojson = whole extent + in_area, Mercator PNGs, float64 rounding; 0.3.1: sun.npz hours stored in explicit seconds (were read back as 1970); 0.3.0: sweep uses grid azimuth (UTM meridian convergence); 0.2.0: ground sun-hours excludes roofs, sliver rule
+ENGINE_VERSION = "0.3.3"  # 0.3.3: manifest utm_epsg; 0.3.2: export geojson = whole extent + in_area, Mercator PNGs, float64 rounding; 0.3.1: sun.npz hours stored in explicit seconds (were read back as 1970); 0.3.0: sweep uses grid azimuth (UTM meridian convergence); 0.2.0: ground sun-hours excludes roofs, sliver rule
 AREAS = ("dhanmondi", "mirpur", "gulshan", "uttara", "demo")  # demo: synthetic city (sources/synthetic.py)
 
 

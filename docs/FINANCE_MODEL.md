@@ -4,12 +4,12 @@
 
 Generic types (no brands). Values are typical datasheet figures; **prices are filled from current Bangladesh market sources on day 6**.
 
-| id | Type | P_stc (W) | Size (m) | η | γ_P (%/°C) | Degradation (%/yr) | Bifacial gain |
-|---|---|---|---|---|---|---|---|
-| `poly_335` | Polycrystalline (budget) | 335 | 1.956 × 0.992 | 17.3 % | −0.40 | 0.70 | — |
-| `perc_545` | Mono PERC | 545 | 2.279 × 1.134 | 21.1 % | −0.35 | 0.55 | — |
-| `topcon_580` | N-type TOPCon | 580 | 2.278 × 1.134 | 22.4 % | −0.30 | 0.40 | — |
-| `topcon_bi_580` | Bifacial TOPCon | 580 | 2.278 × 1.134 | 22.4 % | −0.30 | 0.40 | +5 % (config) |
+| id              | Type                     | P_stc (W) | Size (m)      | η      | γ_P (%/°C) | Degradation (%/yr) | Bifacial gain |
+| --------------- | ------------------------ | --------- | ------------- | ------ | ---------- | ------------------ | ------------- |
+| `poly_335`      | Polycrystalline (budget) | 335       | 1.956 × 0.992 | 17.3 % | −0.40      | 0.70               | —             |
+| `perc_545`      | Mono PERC                | 545       | 2.279 × 1.134 | 21.1 % | −0.35      | 0.55               | —             |
+| `topcon_580`    | N-type TOPCon            | 580       | 2.278 × 1.134 | 22.4 % | −0.30      | 0.40               | —             |
+| `topcon_bi_580` | Bifacial TOPCon          | 580       | 2.278 × 1.134 | 22.4 % | −0.30      | 0.40               | +5 % (config) |
 
 Each entry also has `price_bdt_per_w`, `source`, `retrieved`.
 
@@ -33,6 +33,8 @@ Each entry also has `price_bdt_per_w`, `source`, `retrieved`.
    - **Best ROI** — exclude candidates with shading loss > 15 % (configurable), then all remaining.
    - **Match kWh** — sort by yield desc, add until annual AC energy ≥ target.
 7. **Inverter**: sized at DC kWp / 1.15, rounded up to standard sizes in assumptions.
+
+**Implementation (`web/src/roof/layout.ts`):** layout runs in the area's local true-north frame (chunk UTM → lon/lat → `LocalFrame`, `geo/utm.ts`), so rows face true south. Pitch suns: `layout.pitch_date` at `layout.pitch_hours`; only suns in front of the row plane (cos(A_s − A_p) > 0) need a gap. The offset search keeps the offset with the most slots (first wins a tie). A slot must be fully inside the usable polygon (centre inside, no polygon edge through its interior) **and** cover ≥ `layout.min_cells_per_m2` roof cells per m², because `usable_utm` is the exterior ring only and doesn't cut out courtyards. Match kWh adds candidates by estimated AC (DC × losses × η, no clipping), then one at a time until the exact system energy, inverter included, meets the target; if the roof can't reach it, all candidates are used and `targetMet = false`.
 
 **Edit mode** keeps the candidate grid as snap positions; tilt/azimuth are global per roof (changing them regenerates pitch and the snap grid; existing panels re-snap). Constraint violations (outside usable polygon, overlap) are refused, not allowed with a warning.
 
@@ -85,6 +87,7 @@ inverter replacement at year `inverter_life` (default 12)
 ```
 CO2_t = Σ_y E_y · EF / 1000        # EF in tCO₂/MWh, E in kWh → t
 ```
+
 Bangladesh grid EF ≈ 0.6–0.7 tCO₂/MWh (gas-dominated); exact value and source chosen on day 6 (e.g. IGES grid EF dataset / UNFCCC). Equivalents (trees·yr, car-km) with their own sourced factors.
 
 ## 9. `shared/assumptions.json`
@@ -103,16 +106,16 @@ Every entry:
 
 Keys to fill (all **TO VERIFY** on day 6 — do not hard-code from memory):
 
-| Key | Notes |
-|---|---|
-| `tariff.residential.slabs`, `tariff.demand_charge`, `tariff.vat` | BERC current residential tariff (DESCO/DPDC) |
-| `tariff.escalation` | historical average |
-| `netmetering.export_rate`, `netmetering.settlement`, `netmetering.max_ratio` | SREDA Net Metering Guidelines (latest revision) |
-| `cost.panel.*`, `cost.inverter`, `cost.structure`, `cost.bos`, `cost.installation`, `cost.netmetering_fee` | BD installer quotes / market listings, BDT |
-| `finance.discount_rate`, `finance.inflation`, `finance.om_pct`, `finance.inverter_life`, `finance.horizon_years` (25) | |
-| `grid.emission_factor` | tCO₂/MWh |
-| `losses.*`, `albedo.roof`, `bifacial.gain` | engine losses |
-| `load.monthly_profile` | 12 weights summing to 1 |
-| `fx.bdt_per_usd` | if any source is in USD |
+| Key                                                                                                                   | Notes                                           |
+| --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `tariff.residential.slabs`, `tariff.demand_charge`, `tariff.vat`                                                      | BERC current residential tariff (DESCO/DPDC)    |
+| `tariff.escalation`                                                                                                   | historical average                              |
+| `netmetering.export_rate`, `netmetering.settlement`, `netmetering.max_ratio`                                          | SREDA Net Metering Guidelines (latest revision) |
+| `cost.panel.*`, `cost.inverter`, `cost.structure`, `cost.bos`, `cost.installation`, `cost.netmetering_fee`            | BD installer quotes / market listings, BDT      |
+| `finance.discount_rate`, `finance.inflation`, `finance.om_pct`, `finance.inverter_life`, `finance.horizon_years` (25) |                                                 |
+| `grid.emission_factor`                                                                                                | tCO₂/MWh                                        |
+| `losses.*`, `albedo.roof`, `bifacial.gain`                                                                            | engine losses                                   |
+| `load.monthly_profile`                                                                                                | 12 weights summing to 1                         |
+| `fx.bdt_per_usd`                                                                                                      | if any source is in USD                         |
 
 The UI **Assumptions** panel renders this file (value, unit, source link, date) and lets the user tweak values for the session (not persisted in v1; included in shareable URL if changed).

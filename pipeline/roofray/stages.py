@@ -383,6 +383,7 @@ def stage_export(area: Area) -> dict:
                   "heatmap": "heatmap/{tile}.png", "ground": "ground/{tile}.png", "heatmap_cog": "heatmap/{tile}.tif",
                   "ground_cog": "ground/{tile}.tif", "pmtiles": pmtiles},
         "legend": legend, "colormaps": colormaps,
+        "utm_epsg": area.utm_epsg,
         "panel_default": {"tilt": A("panel.default_tilt"), "azimuth": A("panel.default_azimuth")},
         "assumptions_sha256": hashlib.sha256((SHARED / "assumptions.json").read_bytes()).hexdigest(),
         "sources": {"tmy": tmy_meta.get("source"), "pvgis_db": sun_meta["pvgis_db"],
