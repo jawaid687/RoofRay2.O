@@ -1,18 +1,21 @@
 /**
- * Analytic shadow polygons for LOD1 prisms (SHADE_ENGINE.md §8). Pure functions, for the shadow worker
- * (not built yet) and node tests.
+ * Analytic shadow polygons for LOD1 prisms (SHADE_ENGINE.md §8). Pure functions, used by `shadowEngine.ts`
+ * (inside `shadow.worker.ts`) and node tests.
  *
  * All geometry is in a local true-north ENU frame (metres east/north of the area centroid), so the sun
  * azimuth needs no grid-convergence correction here (unlike the UTM sweep in the pipeline).
  *
  *   offset v = −u · (h_A − z) / tan α                    u = (sin A, cos A) toward the sun
  *   shadow_A(z) = F_A ∪ (F_A + v) ∪ ⋃_edges quad(e, e + v)   (convex F: = hull(F ∪ F + v))
+ * Concave footprints (and courtyards) are split once into convex pieces P_k (earcut + Hertel–Mehlhorn);
+ * the sweep distributes over the union, so shadow_A(z) = ⋃_k hull(P_k ∪ P_k + v): few hulls instead of
+ * 2 + n overlapping parts per prism (15× faster on an L-shaped city).
  *   ground  = ⋃_A shadow_A(0) − ⋃ footprints
  *   roof(B) = ⋃_{A: h_A > h_B} shadow_A(h_B) ∩ F_B
  *
  * Boolean ops use Clipper2 (clipper2-ts) on an integer millimetre grid: robust by construction (the
  * float sweep in polygon-clipping threw "Unable to find segment" on the demo city). Every swept part is
- * given positive orientation, so one NonZero pass unions any number of parts, convex or not.
+ * given positive orientation (footprint holes negative), so one NonZero pass unions any number of parts.
  */
 
 import {
@@ -25,6 +28,7 @@ import {
   type Paths64,
   type PolyPath64,
 } from "clipper2-ts";
+import earcut from "earcut";
 import Flatbush from "flatbush";
 import { A } from "../data/assumptions";
 import { RAD } from "./angles";
@@ -35,6 +39,8 @@ export type Ring = Pair[];
 /** Outer ring first, then holes. */
 export type Polygon = Ring[];
 export type MultiPolygon = Polygon[];
+/** [x0, y0, x1, y1] in local metres (the lon/lat one is `BBox` in data/source.ts). */
+export type LocalBBox = [number, number, number, number];
 
 /** Integer grid of the boolean ops: 1 mm. Local coords stay < 1e4 m, so products stay far below 2^53. */
 export const GRID_PER_M = 1000;
@@ -54,6 +60,9 @@ export class LocalFrame {
     readonly lon0: number
   ) {
     const p = lat0 * RAD;
+    // WGS84 length of a degree of latitude / longitude, standard series in cos(2φ), cos(4φ) / cos φ, cos(3φ)
+    // (e.g. https://en.wikipedia.org/wiki/Geographic_coordinate_system#Length_of_a_degree). Fixed geodesy,
+    // not a project assumption, so it stays here rather than in assumptions.json.
     this.ky = 111132.954 - 559.822 * Math.cos(2 * p) + 1.175 * Math.cos(4 * p);
     this.kx = 111412.84 * Math.cos(p) - 93.5 * Math.cos(3 * p);
   }
@@ -71,13 +80,22 @@ export interface Prism {
   id: string;
   h: number; // m above ground
   ring: Ring; // footprint outer ring, local metres, not closed
-  path: Path64; // the same ring on the mm grid, positive orientation
-  convex: boolean;
-  bbox: [number, number, number, number];
+  holes: Ring[]; // courtyards, not closed
+  paths: Paths64; // footprint on the mm grid: outer positive, holes negative (NonZero = the footprint)
+  convex: boolean; // outer ring convex and no holes
+  pieces: Ring[]; // convex pieces whose union is the footprint ([ring] when convex; [] if degenerate)
+  bbox: LocalBBox;
 }
 
-export function makePrism(id: string, h: number, ring: Ring): Prism {
+export function makePrism(
+  id: string,
+  h: number,
+  ring: Ring,
+  holes: Ring[] = []
+): Prism {
   const r = openRing(ring);
+  const hs = holes.map(openRing).filter((q) => q.length >= 3);
+  const convex = hs.length === 0 && isConvex(r);
   let x0 = Infinity,
     y0 = Infinity,
     x1 = -Infinity,
@@ -92,23 +110,81 @@ export function makePrism(id: string, h: number, ring: Ring): Prism {
     id,
     h,
     ring: r,
-    path: toPath(r, 0, 0),
-    convex: isConvex(r),
+    holes: hs,
+    paths: [toPath(r, 0, 0), ...hs.map((q) => toPath(q, 0, 0, -1))],
+    convex,
+    pieces: convex ? [r] : convexPieces(r, hs),
     bbox: [x0, y0, x1, y1],
   };
 }
 
+/**
+ * Convex pieces covering a polygon with holes: earcut triangles, then Hertel–Mehlhorn (merge two pieces
+ * across a shared diagonal while the result stays convex; at most 4× the optimal piece count).
+ */
+export function convexPieces(ring: Ring, holes: Ring[] = []): Ring[] {
+  const pts: Pair[] = [ring, ...holes].flat();
+  const flat = pts.flat();
+  const holeIdx: number[] = [];
+  let k = ring.length;
+  for (const h of holes) {
+    holeIdx.push(k);
+    k += h.length;
+  }
+  const tri = earcut(flat, holeIdx);
+  // pieces as CCW vertex-index loops
+  let polys: number[][] = [];
+  for (let t = 0; t < tri.length; t += 3) {
+    const loop = [tri[t], tri[t + 1], tri[t + 2]];
+    if (cross(pts[loop[0]], pts[loop[1]], pts[loop[2]]) < 0) loop.reverse();
+    polys.push(loop);
+  }
+  let merged = true;
+  while (merged) {
+    merged = false;
+    const owner = new Map<string, number>(); // directed edge "a,b" → piece
+    polys.forEach((loop, i) =>
+      loop.forEach((a, j) =>
+        owner.set(`${a},${loop[(j + 1) % loop.length]}`, i)
+      )
+    );
+    for (let i = 0; i < polys.length && !merged; i++) {
+      const P = polys[i];
+      for (let j = 0; j < P.length; j++) {
+        const u = P[j];
+        const v = P[(j + 1) % P.length];
+        const q = owner.get(`${v},${u}`);
+        if (q === undefined || q === i) continue;
+        const Q = polys[q];
+        // P: … u → v …, Q: … v → u … ; merged loop = P from v round to u, then Q strictly between u and v
+        const loop: number[] = [];
+        for (let s = 0; s < P.length; s++) loop.push(P[(j + 1 + s) % P.length]);
+        const qu = Q.indexOf(u);
+        for (let s = 1; s < Q.length - 1; s++)
+          loop.push(Q[(qu + s) % Q.length]);
+        if (!isConvex(loop.map((x) => pts[x]))) continue;
+        polys = polys.filter((_, x) => x !== i && x !== q);
+        polys.push(loop);
+        merged = true;
+        break;
+      }
+    }
+  }
+  return polys.map((loop) => loop.map((x) => pts[x]));
+}
+
 // ---------- mm grid conversion ----------
 
-/** Ring + (dx, dy) on the mm grid, positive orientation. */
-function toPath(r: Ring, dx: number, dy: number): Path64 {
+/** Ring + (dx, dy) on the mm grid, oriented positive (`sign` = 1) or negative (−1, holes). */
+function toPath(r: Ring, dx: number, dy: number, sign: 1 | -1 = 1): Path64 {
   const p: Path64 = r.map(([x, y]) => ({
     x: Math.round((x + dx) * GRID_PER_M),
     y: Math.round((y + dy) * GRID_PER_M),
   }));
-  return signedArea2(p) < 0 ? p.reverse() : p;
+  return signedArea2(p) * sign < 0 ? p.reverse() : p;
 }
 
+/** Twice the signed area on the mm grid (hot path; `polygonArea` is the float, metre version). */
 function signedArea2(p: Path64): number {
   let s = 0;
   for (let i = 0, n = p.length; i < n; i++) {
@@ -139,7 +215,8 @@ function treeToMulti(tree: PolyPath64): MultiPolygon {
   return out;
 }
 
-function op(
+/** One Clipper2 boolean op (NonZero) → polygons with holes, in metres. */
+function booleanToMulti(
   clip: ClipType,
   subject: Paths64,
   clipPaths: Paths64 | null
@@ -226,7 +303,10 @@ export function shadowStep(sun: Sun): Pair | null {
   return [-Math.sin(a) * k, -Math.cos(a) * k];
 }
 
-/** Parts of the swept shadow of `b` on the plane `dh` below its roof (mm grid, positive; NonZero-union them). */
+/**
+ * Parts of the swept shadow of `b` on the plane `dh` below its roof, on the mm grid; NonZero-union them.
+ * Footprint copies carry their holes (negative), each edge quad is positive, so the winding is never < 0.
+ */
 function shadowParts(
   b: Prism,
   dh: number,
@@ -235,25 +315,33 @@ function shadowParts(
   out: Paths64
 ): void {
   if (dh <= 0) return;
-  const s = shadowLength(dh, sun, step) / (dh * Math.hypot(step[0], step[1]));
-  const vx = step[0] * dh * s;
-  const vy = step[1] * dh * s;
-  const moved: Ring = b.ring.map(([x, y]) => [x + vx, y + vy]);
-  if (b.convex) {
-    out.push(toPath(convexHull(b.ring.concat(moved)), 0, 0));
+  const [vx, vy] = shadowOffset(dh, sun, step);
+  if (b.pieces.length) {
+    for (const piece of b.pieces)
+      out.push(
+        toPath(
+          convexHull(piece.concat(piece.map(([x, y]) => [x + vx, y + vy]))),
+          0,
+          0
+        )
+      );
     return;
   }
-  out.push(b.path, toPath(b.ring, vx, vy));
-  const n = b.ring.length;
-  for (let i = 0; i < n; i++) {
-    const p = b.ring[i];
-    const q = b.ring[(i + 1) % n];
-    const quad = toPath(
-      [p, q, [q[0] + vx, q[1] + vy], [p[0] + vx, p[1] + vy]],
-      0,
-      0
-    );
-    if (signedArea2(quad) !== 0) out.push(quad); // edges parallel to the sweep add nothing
+  // degenerate footprint (earcut found no triangles): general swept-edge construction
+  out.push(...b.paths, toPath(b.ring, vx, vy));
+  for (const hole of b.holes) out.push(toPath(hole, vx, vy, -1));
+  for (const ring of [b.ring, ...b.holes]) {
+    const n = ring.length;
+    for (let i = 0; i < n; i++) {
+      const p = ring[i];
+      const q = ring[(i + 1) % n];
+      const quad = toPath(
+        [p, q, [q[0] + vx, q[1] + vy], [p[0] + vx, p[1] + vy]],
+        0,
+        0
+      );
+      if (signedArea2(quad) !== 0) out.push(quad); // edges parallel to the sweep add nothing
+    }
   }
 }
 
@@ -266,7 +354,7 @@ export function prismShadow(
 ): MultiPolygon {
   const parts: Paths64 = [];
   shadowParts(b, dh, sun, step, parts);
-  return parts.length ? op(ClipType.Union, parts, null) : [];
+  return parts.length ? booleanToMulti(ClipType.Union, parts, null) : [];
 }
 
 // ---------- layers ----------
@@ -283,7 +371,7 @@ export class ShadowScene {
   }
 
   /** ⋃ shadow_A(0) − ⋃ footprints, for prisms whose shadow can reach `clip` (local bbox). */
-  ground(sun: Sun, clip?: [number, number, number, number]): MultiPolygon {
+  ground(sun: Sun, clip?: LocalBBox): MultiPolygon {
     const step = shadowStep(sun);
     if (!step) return [];
     const reach = shadowLength(this.hMax, sun, step);
@@ -291,13 +379,17 @@ export class ShadowScene {
       ? this.index.search(...expandToward(clip, step, reach))
       : this.prisms.map((_, i) => i);
     const parts: Paths64 = [];
-    for (const i of ids)
-      shadowParts(this.prisms[i], this.prisms[i].h, sun, step, parts);
+    for (const i of ids) {
+      const A = this.prisms[i];
+      if (clip && !sweptHits(A.bbox, shadowOffset(A.h, sun, step), clip))
+        continue;
+      shadowParts(A, A.h, sun, step, parts);
+    }
     if (parts.length === 0) return [];
-    const fps = (clip ? this.index.search(...clip) : ids).map(
-      (i) => this.prisms[i].path
+    const fps = (clip ? this.index.search(...clip) : ids).flatMap(
+      (i) => this.prisms[i].paths
     );
-    if (!clip) return op(ClipType.Difference, parts, fps);
+    if (!clip) return booleanToMulti(ClipType.Difference, parts, fps);
     // Intersect with the clip box first so the difference only sees the visible pieces. Not rectClip:
     // it clips each path on its own and mishandled big shadow unions with holes (quadrant test, alt 25°).
     const [x0, y0, x1, y1] = clip;
@@ -317,7 +409,9 @@ export class ShadowScene {
       parts,
       FillRule.NonZero
     );
-    return shadow.length ? op(ClipType.Difference, shadow, fps) : [];
+    return shadow.length
+      ? booleanToMulti(ClipType.Difference, shadow, fps)
+      : [];
   }
 
   /** Shadow cast onto roof `target` by taller neighbours: ⋃ shadow_A(h_B) ∩ F_B. */
@@ -330,19 +424,47 @@ export class ShadowScene {
     for (const i of this.index.search(...expandToward(B.bbox, step, reach))) {
       const occluder = this.prisms[i];
       if (i === target || occluder.h <= B.h) continue;
+      const v = shadowOffset(occluder.h - B.h, sun, step);
+      if (!sweptHits(occluder.bbox, v, B.bbox)) continue; // the index box is grown by h_max: too coarse
       shadowParts(occluder, occluder.h - B.h, sun, step, parts);
     }
     if (parts.length === 0) return [];
-    return op(ClipType.Intersection, [B.path], parts);
+    return booleanToMulti(ClipType.Intersection, B.paths, parts);
   }
 }
 
+/** Shadow offset vector of `dh` metres of height, with the §8 near-horizon cap. */
+function shadowOffset(dh: number, sun: Sun, step: Pair): Pair {
+  const s = shadowLength(dh, sun, step) / (dh * Math.hypot(step[0], step[1]));
+  return [step[0] * dh * s, step[1] * dh * s];
+}
+
+/**
+ * Can box `a`, swept by t·v (t ∈ [0, 1]), touch box `b`? Exact for the boxes (slab test of the segment
+ * [0, v] against the Minkowski difference b ⊖ a), so it only drops occluders that cannot reach `b`.
+ */
+export function sweptHits(a: LocalBBox, v: Pair, b: LocalBBox): boolean {
+  const lo = [b[0] - a[2], b[1] - a[3]];
+  const hi = [b[2] - a[0], b[3] - a[1]];
+  let t0 = 0;
+  let t1 = 1;
+  for (let k = 0; k < 2; k++) {
+    if (Math.abs(v[k]) < 1e-12) {
+      if (lo[k] > 0 || hi[k] < 0) return false;
+      continue;
+    }
+    let ta = lo[k] / v[k];
+    let tb = hi[k] / v[k];
+    if (ta > tb) [ta, tb] = [tb, ta];
+    t0 = Math.max(t0, ta);
+    t1 = Math.min(t1, tb);
+    if (t0 > t1) return false;
+  }
+  return true;
+}
+
 /** Grow `bb` toward the sun (−step direction) by `reach` metres: where occluders of `bb` can stand. */
-function expandToward(
-  bb: [number, number, number, number],
-  step: Pair,
-  reach: number
-): [number, number, number, number] {
+function expandToward(bb: LocalBBox, step: Pair, reach: number): LocalBBox {
   const n = Math.hypot(step[0], step[1]) || 1;
   const dx = (-step[0] / n) * reach;
   const dy = (-step[1] / n) * reach;

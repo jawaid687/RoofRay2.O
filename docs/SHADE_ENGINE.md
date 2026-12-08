@@ -125,15 +125,28 @@ LOD1 prisms make exact vector shadows cheap. For building A (footprint F_A, heig
 ```
 offset v = −u · (h_A − z) / tan α
 shadow_A(z) = F_A ∪ (F_A + v) ∪ ⋃_edges quad(e, e + v)        # swept prism
+            = ⋃_k hull(P_k ∪ (P_k + v))                       # P_k: convex pieces of F_A
 ```
 
+- **Footprints are polygons with holes** (courtyards, GeoJSON rings after the first). Edges of holes cast shadows into the courtyard; footprint subtraction and roof intersection keep the hole open.
+- **Convex pieces:** a footprint is split once (at load) into convex pieces P_k (earcut triangles merged by Hertel–Mehlhorn; a convex footprint is its own single piece). The sweep distributes over the union, so the swept prism is the union of one hull per piece. This is exact, and on an L-shaped city it is ~15–20× faster than unioning `2 + n` overlapping edge quads per prism (`geometry.ts` keeps the edge-quad construction as the reference and the fallback for degenerate footprints; a test checks both agree).
+
 - **Ground layer:** `⋃_A shadow_A(0)` minus all footprints.
-- **Roof layer** (building B): `⋃_{A: h_A > h_B} shadow_A(h_B) ∩ F_B`, candidate A from a spatial index (Flatbush) within `(h_max − h_B)/tan α`.
+- **Roof layer** (building B): `⋃_{A: h_A > h_B} shadow_A(h_B) ∩ F_B`, candidate A from a spatial index (Flatbush) within `(h_max − h_B)/tan α`, then kept only if A's bbox swept by its **own** offset `v(h_A − h_B)` touches B's bbox (exact slab test, `sweptHits`; the h_max box alone admits hundreds of occluders at low sun). The ground layer applies the same test against the clip box. Roof targets: every building whose bbox overlaps the area bbox (641 on the demo, of which 612 are `in_area`).
 - Computed in a Web Worker with **Clipper2** (`clipper2-ts`) on an integer **1 mm grid** (`geometry.ts` `GRID_PER_M`): output vertices are within 0.5 mm of the exact geometry, areas within ~0.5 mm × perimeter. Each swept part gets positive orientation, so one NonZero pass is the union; ground = `(box ∩ ⋃ parts) − ⋃ footprints`, roof = `F_B ∩ ⋃ parts`. (`polygon-clipping`, the first choice, throws "Unable to find segment" on dense cities; Clipper2 `rectClip` lost area on unions with holes, so the clip box is a general intersection.) Cache per (sun position) frame; downsample to every 5 min during playback.
-- Budget (demo city, 2,177 prisms, 612 roofs, node/V8 on a Ryzen 7 7700): ground over the area bbox 12–48 ms, all roofs 4–89 ms per frame; slowest at α = 8° (long shadows).
+- Budget: < 150 ms per frame (ground + all roofs). Measured through `ShadowEngine` (`scene.bench.test.ts`, `BENCH=1`; median of 5 uncached frames; node/V8, Ryzen 7 7700), demo city 2,177 prisms / 641 roof targets:
+
+  | α   | demo (all convex) | demo cut into L-shapes (concave) |
+  | --- | ----------------- | -------------------------------- |
+  | 60° | 10–24 ms          | 17–55 ms                         |
+  | 25° | 14–17 ms          | 26–30 ms                         |
+  | 8°  | 30–36 ms          | 72–96 ms                         |
+
+  Before the convex pieces and the exact occluder test: 8° convex 92–136 ms, 8° concave 1.2–1.9 s. Engine start-up (pieces + index): 12 ms convex, 28 ms concave.
+
 - For α < 2°, cap shadow length at 500 m and show "sun near horizon". Only then: above 2° shadows keep their full length (a 100 m tower at 7° casts 814 m). Values: assumptions `shadow.cap_below_alt`, `shadow.max_length`; code `geometry.ts` `nearHorizon` / `shadowLength`.
 
-**Sun-hours accumulation layer:** during day/year playback, rasterize each frame's lit area (inverse of shadow) at 1 m and add the frame weight Δt (hours in day mode, 1 day in year mode); display as a colour ramp. This is exact geometry, just integrated per frame. Implementation (`web/src/shade/sunHours.ts`): the grid is in the **local true-north ENU frame** (not UTM: `LocalFrame` is linear in lon and lat, so the area's lon/lat bbox is an axis-aligned rectangle and the image maps 1:1 onto a `BitmapLayer`; a UTM grid would be rotated ~1°). Cells are sampled at their centres with half-open edges; ground and roof shadows are disjoint, so one even-odd scanline pass over all rings gives the shadow mask. Demo city, 21 Mar at 5-min steps: 145 frames in 3.3 s (worst 86 ms).
+**Sun-hours accumulation layer:** during day/year playback, rasterize each frame's lit area (inverse of shadow) at 1 m and add the frame weight Δt (hours in day mode, 1 day in year mode); display as a colour ramp. This is exact geometry, just integrated per frame. Implementation (`web/src/shade/sunHours.ts`): the grid is in the **local true-north ENU frame** (not UTM: `LocalFrame` is linear in lon and lat, so the area's lon/lat bbox is an axis-aligned rectangle and the image maps 1:1 onto a `BitmapLayer`; a UTM grid would be rotated ~1°). Cells are sampled at their centres with half-open edges. The shadow mask is the **nonzero-winding** fill of all frame polygons (outer rings +1, holes −1, orientation normalised by the rasteriser), i.e. their union: no disjointness is assumed (overlapping footprints, hence overlapping roof shadows, occur in OSM/Overture data; even-odd would count their overlap as lit). **Weights:** a frame with the sun down still adds its weight to the total and lights nothing, so in year mode a day whose HH:MM falls after sunset counts as a day not in sun; the colour domain is [0, total]. Demo city, 21 Mar at 5-min steps: 145 frames in 2.7 s (worst 74 ms).
 
 **Year mode:** fixed local time, step day-of-year 1→365; quick jumps to 21 Mar, 21 Jun, 23 Sep, 21 Dec.
 

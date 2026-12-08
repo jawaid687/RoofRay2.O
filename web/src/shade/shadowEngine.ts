@@ -12,11 +12,12 @@ import {
   makePrism,
   nearHorizon,
   ShadowScene,
+  type LocalBBox,
   type MultiPolygon,
-  type Ring,
+  type Polygon,
   type Sun,
 } from "./geometry";
-import { Grid, SunHours } from "./sunHours";
+import { Grid, SunHours, type HoursRaster } from "./sunHours";
 
 /** Polygon in lon/lat (+ z metres for roof shadows), rings not closed. */
 export type LonLatPolygon = number[][][];
@@ -35,13 +36,20 @@ interface LocalFrameResult {
   roofs: { index: number; polys: MultiPolygon }[];
 }
 
+/** Sun-hours image + its lon/lat edges (BitmapLayer `bounds`). */
+export interface HoursImage extends HoursRaster {
+  bounds: BBox;
+}
+
 /** Sun positions are rounded to this (deg) for the cache key and the geometry: ≤ 0.1 m at an 800 m tip. */
 const SUN_KEY_DEG = 1e-3;
+/** Frames kept: a 5-min day (~160 frames) replays from the cache; a year at fixed time mostly misses. */
+const FRAME_CACHE_SIZE = 512;
 
 export class ShadowEngine {
   readonly frame: LocalFrame;
   readonly scene: ShadowScene;
-  readonly clip: [number, number, number, number];
+  readonly clip: LocalBBox;
   readonly hours: SunHours;
   readonly bounds: BBox; // lon/lat of the sun-hours image edges
   private readonly ids: string[];
@@ -51,18 +59,21 @@ export class ShadowEngine {
   constructor(
     buildings: Buildings,
     centroidLatLon: [number, number],
-    areaBbox: BBox,
-    readonly cacheSize = 512
+    areaBbox: BBox
   ) {
     this.frame = new LocalFrame(centroidLatLon[0], centroidLatLon[1]);
     const f = this.frame;
-    const prisms = buildings.features.map((b) =>
-      makePrism(
+    const local = (ring: number[][]) =>
+      ring.map(([lon, lat]) => f.toLocal(lon, lat));
+    const prisms = buildings.features.map((b) => {
+      const [outer, ...holes] = b.geometry.coordinates;
+      return makePrism(
         b.properties.id,
         b.properties.height_m,
-        b.geometry.coordinates[0].map(([lon, lat]) => f.toLocal(lon, lat))
-      )
-    );
+        local(outer),
+        holes.map(local)
+      );
+    });
     this.ids = prisms.map((p) => p.id);
     this.scene = new ShadowScene(prisms);
     const [x0, y0] = f.toLocal(areaBbox[0], areaBbox[1]);
@@ -78,7 +89,7 @@ export class ShadowEngine {
   }
 
   private compute(sun: Sun): LocalFrameResult {
-    const key = `${sun.altitude}|${sun.azimuth}`;
+    const key = sunKey(sun);
     const hit = this.cache.get(key);
     if (hit) {
       this.cache.delete(key); // LRU: move to the back
@@ -94,29 +105,31 @@ export class ShadowEngine {
       if (polys.length) res.roofs.push({ index: i, polys });
     }
     this.cache.set(key, res);
-    if (this.cache.size > this.cacheSize)
+    if (this.cache.size > FRAME_CACHE_SIZE)
       this.cache.delete(this.cache.keys().next().value!);
     return res;
   }
 
   /**
    * Shadow polygons for `sun`. With `weight` > 0 the frame is also added to the sun-hours grid
-   * (the caller decides the weight: hours per step in day mode, 1 day in year mode).
+   * (the caller decides the weight: hours per step in day mode, 1 day in year mode). A frame with the sun
+   * down still adds its weight to the total, with nothing lit (SHADE_ENGINE §8).
    */
   shadows(sunIn: Sun, weight = 0): ShadowFrame {
     const sun = roundSun(sunIn);
-    if (sun.altitude <= 0)
+    if (sun.altitude <= 0) {
+      if (weight > 0) this.hours.addNight(weight);
       return { sun, nearHorizon: false, ground: [], roofs: [], ms: 0 };
+    }
     const t0 = performance.now();
-    const cached = this.cache.has(`${sun.altitude}|${sun.azimuth}`);
+    const cached = this.cache.has(sunKey(sun));
     const r = this.compute(sun);
     if (weight > 0) {
-      const rings: Ring[] = [];
-      for (const p of r.ground) rings.push(...p);
-      for (const roof of r.roofs) for (const p of roof.polys) rings.push(...p);
-      this.hours.add(rings, weight);
+      const polys: Polygon[] = [...r.ground];
+      for (const roof of r.roofs) polys.push(...roof.polys);
+      this.hours.add(polys, weight);
     }
-    const ll = (mp: MultiPolygon, z?: number): LonLatPolygon[] =>
+    const toLonLatPolys = (mp: MultiPolygon, z?: number): LonLatPolygon[] =>
       mp.map((poly) =>
         poly.map((ring) =>
           ring.map(([x, y]) => {
@@ -128,47 +141,29 @@ export class ShadowEngine {
     return {
       sun,
       nearHorizon: nearHorizon(sun),
-      ground: ll(r.ground),
+      ground: toLonLatPolys(r.ground),
       roofs: r.roofs.map(({ index, polys }) => ({
         id: this.ids[index],
         z: this.scene.prisms[index].h,
-        polygons: ll(polys, this.scene.prisms[index].h),
+        polygons: toLonLatPolys(polys, this.scene.prisms[index].h),
       })),
       ms: cached ? 0 : performance.now() - t0,
     };
   }
 
-  hoursImage(ramp: ColormapName): {
-    width: number;
-    height: number;
-    data: Uint8ClampedArray;
-    bounds: BBox;
-    total: number;
-    frames: number;
-  } {
-    const g = this.hours.grid;
-    return {
-      width: g.width,
-      height: g.height,
-      data: this.hours.image(ramp),
-      bounds: this.bounds,
-      total: this.hours.total,
-      frames: this.hours.frames,
-    };
+  hoursImage(ramp: ColormapName): HoursImage {
+    return { ...this.hours.image(ramp), bounds: this.bounds };
   }
 }
 
+const sunKey = (s: Sun) => `${s.altitude}|${s.azimuth}`;
+
 function roundSun(s: Sun): Sun {
   const r = (v: number) => Math.round(v / SUN_KEY_DEG) * SUN_KEY_DEG;
-  return {
-    altitude: r(s.altitude),
-    azimuth: r(((s.azimuth % 360) + 360) % 360),
-  };
+  const az = r(((s.azimuth % 360) + 360) % 360);
+  return { altitude: r(s.altitude), azimuth: az >= 360 ? az - 360 : az }; // 359.9996 → 0, one cache key
 }
 
-function overlaps(
-  a: [number, number, number, number],
-  b: [number, number, number, number]
-): boolean {
+function overlaps(a: LocalBBox, b: LocalBBox): boolean {
   return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
 }

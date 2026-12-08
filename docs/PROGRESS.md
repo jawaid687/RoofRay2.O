@@ -182,7 +182,7 @@ The checkpoint to resume from. **Next session: read this file first, then contin
 | Sun-hours shaded cell count (analytic case)         | exactly 400 ✅                                    |
 | pytest / vitest / tsc                               | **71** / **36 passed, 1 skipped (bench)** / clean |
 
-### Not done yet (resume here)
+### Not done yet (at checkpoint 4 — superseded by checkpoint 5)
 
 1. **UI (old item 4):** `state/store.ts` (zustand), `map/MapView.tsx` (MapLibre + Esri World Imagery + deck.gl `MapboxOverlay`: heatmap/ground `BitmapLayer`s from `tileImageUrl` + z15 tile bounds, extruded `GeoJsonLayer`, ground shadow `SolidPolygonLayer` + roof shadows at z, sun-hours `BitmapLayer` from `hoursImage` with its `bounds`), 2D/3D toggle, area switcher, legend (`cssGradient`), **SYNTHETIC badge** when `manifest.synthetic`, `main.tsx`/`App.tsx`.
 2. **Simulator (old item 5):** date + time slider (Asia/Dhaka), day mode (sunrise → sunset, 5-min steps, weight = Δt h) and year mode (fixed time, day 1 → 365, weight 1 day; quick jumps 21 Mar / 21 Jun / 23 Sep / 21 Dec), speed, play/pause awaiting each `ShadowClient.frame`, sun arc/compass SVG, "sun near horizon" when `frame.nearHorizon`.
@@ -192,3 +192,49 @@ The checkpoint to resume from. **Next session: read this file first, then contin
 ### Open / blocked
 
 Unchanged from checkpoint 3: Earth Engine auth (user action), tippecanoe/GDAL (sudo, not blocking), area bboxes, `fuse.default_floors` TO_VERIFY, PVGIS DNI review. CUDA toolkit not installed (GPU backend still deferred).
+
+## Checkpoint 5 — 2026-12-09 (code-review fixes on checkpoint 4)
+
+Two-axis review (standards + spec) of `0fe6af2..0ff8758`. No hard violations. Fixed:
+
+### Correctness
+
+- **Overlapping footprints:** the sun-hours rasteriser is now a **nonzero-winding union** (`fillPolygons`, outer +1 / holes −1, orientation normalised), not even-odd over all rings. Overlaps of shaded roofs used to count as lit. Test: overlapping houses → 800 shaded cells; rasteriser overlap/orientation tests.
+- **Courtyards:** `makePrism(id, h, ring, holes)`; `ShadowEngine` passes GeoJSON rings after the first. Holes stay open in the footprint subtraction and roof intersection, and their walls shade the courtyard. Tests: swept area 1200, ground 400, roof 800 (analytic).
+- **Worker hang:** `ShadowClient` rejects every pending and later call on `onerror` / `onmessageerror` / `terminate()` (`WorkerLike` + fake-worker tests).
+- **Night frames** add their weight to the total and light nothing (year mode: "days in sun at HH:MM" over all days). Spec §8 states it.
+- Azimuth 359.9996° → 0°: one cache key.
+
+### Performance (the review's bench mismatch exposed a real budget problem)
+
+- The bench now runs through `ShadowEngine` (641 roof targets, as in production), median of 5 uncached frames, on the demo **and** an L-shaped (concave) copy of it.
+- Honest numbers **before** the fix: α = 8° took 136 ms (convex) and **1.9 s** (concave) per frame.
+- **Convex pieces:** footprints are split once into convex pieces (earcut + Hertel–Mehlhorn). The swept prism = ⋃ hull(P_k ∪ P_k + v), which is exact. The edge-quad construction stays as the reference and fallback (equivalence test on 40 random star polygons).
+- **Exact occluder test** `sweptHits` (slab test of each occluder's own sweep vs the target box) after the h_max Flatbush search. Tested against dense sampling (never drops an occluder).
+- **After:** α = 8°: convex **30–36 ms**, concave **72–96 ms**; 25°: 14–17 / 26–30 ms. Identical polygon counts before and after. Start-up 12 / 28 ms. Demo 21 Mar day: 145 frames in 2.7 s (was 3.3 s), same sun-hours percentiles.
+
+### Standards / smells
+
+- `LocalBBox` type; `sunKey()`; `FRAME_CACHE_SIZE` constant (the unused `cacheSize` parameter is gone); `op` → `booleanToMulti`, `ll` → `toLonLatPolys`; `need()` in the worker; `HoursRaster` comes from `SunHours.image()` and the engine only adds `bounds`.
+- `LocalFrame` geodesy coefficients: source cited in a comment. They are fixed WGS84 series, not project assumptions, so they stay out of assumptions.json.
+- Stale "worker not built yet" comment fixed; exact (1e-6) test tolerances explained (all vertices on whole metres = on the mm grid).
+- CLAUDE.md CRS convention: the live-view ENU frame is a stated exception. ARCHITECTURE libs: + `earcut`.
+- **Kept on purpose:** two shoelace functions (`signedArea2` on the integer hot path vs float `polygonArea`); `tileImageUrl` and the `resetHours`/`hoursImage` messages (needed by the UI next).
+- LESSONS.md: 3 new entries (bench vs production path, unstated geometric preconditions, promise wrapper without a failure path).
+
+### Measured / verified
+
+| Check                 | Result                                            |
+| --------------------- | ------------------------------------------------- |
+| pytest / vitest / tsc | **71** / **50 passed, 1 skipped (bench)** / clean |
+
+### Not done yet (resume here)
+
+1. **UI:** `state/store.ts` (zustand), `map/MapView.tsx` (MapLibre + Esri World Imagery + deck.gl `MapboxOverlay`: heatmap/ground `BitmapLayer`s from `tileImageUrl` + z15 tile bounds, extruded `GeoJsonLayer`, ground shadow `SolidPolygonLayer` + roof shadows at z, sun-hours `BitmapLayer` from `hoursImage` with its `bounds`), 2D/3D toggle, area switcher, legend (`cssGradient`), **SYNTHETIC badge** when `manifest.synthetic`, `main.tsx`/`App.tsx`.
+2. **Simulator:** date + time slider (Asia/Dhaka), day mode (sunrise → sunset, 5-min steps, weight = Δt h), year mode (fixed time, day 1 → 365, weight 1 day, night days count), quick jumps 21 Mar / 21 Jun / 23 Sep / 21 Dec, speed, play/pause awaiting each `ShadowClient.frame` (rejects if the worker dies: show an error), sun arc/compass SVG, "sun near horizon" when `frame.nearHorizon`.
+3. `just dev` + browser check (`run` skill, screenshots), then tick PLAN Day 4.
+4. 1,964 → 1,965 patch count on the new machine: still not investigated.
+
+### Open / blocked
+
+Unchanged: Earth Engine auth (user action), tippecanoe/GDAL (sudo, not blocking), area bboxes, `fuse.default_floors` TO_VERIFY, PVGIS DNI review, CUDA toolkit (GPU backend deferred).

@@ -83,7 +83,7 @@ Backend selection: `shade.backend.get()` → CUDA if `numba.cuda.is_available()`
 | `state/`   | zustand store; URL ⇄ state sync                                                                                                          |
 | `ui/`      | Panels, dashboard, charts, assumptions panel                                                                                             |
 
-Libraries: `maplibre-gl`, `@deck.gl/*`, `pmtiles`, `clipper2-ts` (shadow booleans, see SHADE_ENGINE §8), `zustand`, `comlink` (workers), a light chart lib.
+Libraries: `maplibre-gl`, `@deck.gl/*`, `pmtiles`, `clipper2-ts` + `earcut` (shadow booleans and convex pieces, see SHADE_ENGINE §8), `zustand`, `comlink` (workers), a light chart lib.
 
 Basemap: Esri World Imagery or MapTiler Satellite with required attribution.
 

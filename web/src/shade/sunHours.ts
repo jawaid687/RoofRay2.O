@@ -1,13 +1,14 @@
 /**
  * Sun-hours accumulation layer (SHADE_ENGINE.md §8): each frame's shadow polygons are rasterised at 1 m and
- * every lit cell gains the frame's weight (hours in day mode, days in year mode).
+ * every lit cell gains the frame's weight (hours in day mode, days in year mode). Night frames only add to
+ * the total.
  *
  * The grid lives in the local true-north ENU frame (`LocalFrame`). That frame is linear in lon and in lat,
  * so a lon/lat bbox is an axis-aligned rectangle here and the image maps 1:1 onto a BitmapLayer.
  * Row 0 is the north edge; cell (i, j) centre = (x0 + i + 0.5, y1 − j − 0.5).
  */
 import { colorAt, type ColormapName } from "../ui/colormap";
-import type { Ring } from "./geometry";
+import type { Polygon, Ring } from "./geometry";
 
 const EDGE_EPS = 1e-6; // cells
 
@@ -40,48 +41,98 @@ export class Grid {
 }
 
 /**
- * Mark cells whose centre lies inside `rings` (even-odd over all rings together; callers pass disjoint
- * polygons, holes included). Centre on an edge: in if the edge is its left/bottom side (half-open).
+ * Mark cells whose centre lies inside the union of `polys` (each = outer ring + holes, any orientation).
+ * Nonzero winding with each outer ring counted +1 and each hole −1, so overlapping polygons (two footprints'
+ * roof shadows, say) are a plain union and holes stay open. Centre on an edge: in on the left/bottom side.
  */
-export function fillRings(grid: Grid, rings: Ring[], mask: Uint8Array): void {
+export function fillPolygons(
+  grid: Grid,
+  polys: Polygon[],
+  mask: Uint8Array
+): void {
   const { x0, y1, cell, width: W, height: H } = grid;
-  const rows: number[][] = [];
-  for (const r of rings) {
-    const n = r.length;
-    for (let k = 0; k < n; k++) {
-      const [ax, ay] = r[k];
-      const [bx, by] = r[(k + 1) % n];
-      if (ay === by) continue;
-      const lo = Math.min(ay, by);
-      const hi = Math.max(ay, by);
-      // rows whose centre yc = y1 − (j + 0.5)·cell satisfies lo ≤ yc < hi
-      const jA = Math.max(0, Math.floor((y1 - hi) / cell - 0.5) + 1);
-      const jB = Math.min(H - 1, Math.floor((y1 - lo) / cell - 0.5));
-      for (let j = jA; j <= jB; j++) {
-        const yc = y1 - (j + 0.5) * cell;
-        if (yc < lo || yc >= hi) continue;
-        (rows[j] ??= []).push(ax + ((yc - ay) * (bx - ax)) / (by - ay));
+  const rows: number[][] = []; // per row: x, winding delta, x, delta, ...
+  for (const poly of polys)
+    poly.forEach((r, k) => {
+      const n = r.length;
+      // orient: outer counter-clockwise (+1 inside), holes clockwise (−1 inside)
+      const flip = ringArea2(r) > 0 !== (k === 0) ? -1 : 1;
+      for (let e = 0; e < n; e++) {
+        const [ax, ay] = r[e];
+        const [bx, by] = r[(e + 1) % n];
+        if (ay === by) continue;
+        const lo = Math.min(ay, by);
+        const hi = Math.max(ay, by);
+        // CCW ring: upward edges (by > ay) are on the right side of the interior → leaving it to the east
+        const d = (by > ay ? -1 : 1) * flip;
+        // rows whose centre yc = y1 − (j + 0.5)·cell satisfies lo ≤ yc < hi
+        const jA = Math.max(0, Math.floor((y1 - hi) / cell - 0.5) + 1);
+        const jB = Math.min(H - 1, Math.floor((y1 - lo) / cell - 0.5));
+        for (let j = jA; j <= jB; j++) {
+          const yc = y1 - (j + 0.5) * cell;
+          if (yc < lo || yc >= hi) continue;
+          (rows[j] ??= []).push(ax + ((yc - ay) * (bx - ax)) / (by - ay), d);
+        }
       }
-    }
-  }
+    });
+  const order: number[] = [];
   for (let j = 0; j < H; j++) {
     const xs = rows[j];
     if (!xs) continue;
-    xs.sort((a, b) => a - b);
+    const m = xs.length / 2;
+    order.length = m;
+    for (let k = 0; k < m; k++) order[k] = k;
+    order.sort((a, b) => xs[2 * a] - xs[2 * b]);
     const base = j * W;
-    for (let k = 0; k + 1 < xs.length; k += 2) {
-      // columns whose centre xc = x0 + (i + 0.5)·cell satisfies xa ≤ xc < xb
-      const iA = Math.max(0, Math.ceil((xs[k] - x0) / cell - 0.5));
-      const iB = Math.min(W, Math.ceil((xs[k + 1] - x0) / cell - 0.5));
-      for (let i = iA; i < iB; i++) mask[base + i] = 1;
+    let wind = 0;
+    for (let k = 0; k < m; k++) {
+      const x = xs[2 * order[k]];
+      const before = wind;
+      wind += xs[2 * order[k] + 1];
+      if (before === 0 && wind !== 0) {
+        // span starts at x; find where the winding returns to 0
+        let k2 = k + 1;
+        let w2 = wind;
+        for (; k2 < m; k2++) {
+          w2 += xs[2 * order[k2] + 1];
+          if (w2 === 0) break;
+        }
+        const xe = k2 < m ? xs[2 * order[k2]] : x;
+        // columns whose centre xc = x0 + (i + 0.5)·cell satisfies x ≤ xc < xe
+        const iA = Math.max(0, Math.ceil((x - x0) / cell - 0.5));
+        const iB = Math.min(W, Math.ceil((xe - x0) / cell - 0.5));
+        for (let i = iA; i < iB; i++) mask[base + i] = 1;
+        wind = 0;
+        k = k2;
+      }
     }
   }
+}
+
+/** Twice the signed area (positive = counter-clockwise). */
+function ringArea2(r: Ring): number {
+  let s = 0;
+  for (let i = 0, n = r.length; i < n; i++) {
+    const p = r[i];
+    const q = r[(i + 1) % n];
+    s += p[0] * q[1] - q[0] * p[1];
+  }
+  return s;
+}
+
+/** Sun-hours colour image (row 0 = north). */
+export interface HoursRaster {
+  width: number;
+  height: number;
+  data: Uint8ClampedArray; // RGBA
+  total: number; // Σ weight of all frames (the colour domain is [0, total])
+  frames: number;
 }
 
 export class SunHours {
   readonly lit: Float32Array; // Σ weight of frames in which the cell was lit
   private readonly mask: Uint8Array;
-  total = 0; // Σ weight of all frames with the sun up
+  total = 0; // Σ weight of all frames, night ones included (nothing lit)
   frames = 0;
 
   constructor(readonly grid: Grid) {
@@ -89,12 +140,21 @@ export class SunHours {
     this.mask = new Uint8Array(grid.size);
   }
 
-  /** One frame: everything outside the shadow rings is lit for `weight`. */
-  add(shadowRings: Ring[], weight: number): void {
+  /** One daytime frame: everything outside the shadow polygons is lit for `weight`. */
+  add(shadows: Polygon[], weight: number): void {
     this.mask.fill(0);
-    fillRings(this.grid, shadowRings, this.mask);
+    fillPolygons(this.grid, shadows, this.mask);
     const { lit, mask } = this;
     for (let k = 0; k < lit.length; k++) if (!mask[k]) lit[k] += weight;
+    this.total += weight;
+    this.frames++;
+  }
+
+  /**
+   * A frame with the sun down: counts toward `total` (year mode: a day whose HH:MM is after sunset is a day
+   * not in sun), lights nothing.
+   */
+  addNight(weight: number): void {
     this.total += weight;
     this.frames++;
   }
@@ -105,10 +165,17 @@ export class SunHours {
     this.frames = 0;
   }
 
-  /** RGBA image (row 0 = north) through `ramp` over [0, total]; transparent until a frame is added. */
-  image(ramp: ColormapName): Uint8ClampedArray {
+  /** Colour image through `ramp` over [0, total]; transparent until a frame is added. */
+  image(ramp: ColormapName): HoursRaster {
     const out = new Uint8ClampedArray(this.lit.length * 4);
-    if (this.total <= 0) return out;
+    const res: HoursRaster = {
+      width: this.grid.width,
+      height: this.grid.height,
+      data: out,
+      total: this.total,
+      frames: this.frames,
+    };
+    if (this.total <= 0) return res;
     const N = 1024; // LUT steps: < 0.1 % of the domain, finer than 8-bit colour
     const lut = new Uint8ClampedArray(N * 4);
     for (let q = 0; q < N; q++) lut.set(colorAt(ramp, q, 0, N - 1), q * 4);
@@ -117,6 +184,6 @@ export class SunHours {
       const q = Math.min(N - 1, Math.max(0, Math.round(this.lit[k] * s)));
       out.set(lut.subarray(q * 4, q * 4 + 4), k * 4);
     }
-    return out;
+    return res;
   }
 }

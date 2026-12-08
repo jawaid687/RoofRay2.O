@@ -26,7 +26,7 @@ Read before working (start with `docs/PROGRESS.md` — current checkpoint and ne
 ## Conventions
 
 - Units: SI. Heights m, irradiance W/m², energy kWh, money BDT.
-- CRS: **EPSG:32646 (UTM 46N), 1 m grid** for all computation. **EPSG:4326** for web I/O. Web map in Web Mercator.
+- CRS: **EPSG:32646 (UTM 46N), 1 m grid** for all pipeline computation. **EPSG:4326** for web I/O. Web map in Web Mercator. Exception: the browser's live shadows and sun-hours grid use a local true-north ENU frame at the area centroid (`LocalFrame`, SHADE_ENGINE §8), so they map 1:1 onto lon/lat; they are display only.
 - Angles: degrees in APIs/files, radians inside math. **Azimuth: clockwise from true north (180° = south)**. Altitude = 90° − zenith.
 - Time: store UTC. Display in `Asia/Dhaka` (UTC+6, no DST).
 - Tile key: Web Mercator **z15 x/y**. A building belongs to the tile containing its centroid. Compute grid = tile bounds in UTM + 300 m buffer.

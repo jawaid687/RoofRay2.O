@@ -7,6 +7,10 @@ import type { ShadowRequest, ShadowResponse } from "./protocol";
 import { ShadowEngine } from "./shadowEngine";
 
 let engine: ShadowEngine | null = null;
+const need = (): ShadowEngine => {
+  if (!engine) throw new Error("worker not initialised");
+  return engine;
+};
 const post = (m: ShadowResponse, transfer: Transferable[] = []) =>
   (self as DedicatedWorkerGlobalScope).postMessage(m, transfer);
 
@@ -19,11 +23,10 @@ self.onmessage = (ev: MessageEvent<ShadowRequest>) => {
         post({ type: "ready", id: req.id, bounds: engine.bounds });
         return;
       case "frame": {
-        if (!engine) throw new Error("worker not initialised");
         post({
           type: "frame",
           id: req.id,
-          frame: engine.shadows(req.sun, req.weight ?? 0),
+          frame: need().shadows(req.sun, req.weight ?? 0),
         });
         return;
       }
@@ -32,8 +35,7 @@ self.onmessage = (ev: MessageEvent<ShadowRequest>) => {
         post({ type: "ok", id: req.id });
         return;
       case "hoursImage": {
-        if (!engine) throw new Error("worker not initialised");
-        const img = engine.hoursImage(req.ramp);
+        const img = need().hoursImage(req.ramp);
         post({ type: "hoursImage", id: req.id, image: img }, [img.data.buffer]);
         return;
       }

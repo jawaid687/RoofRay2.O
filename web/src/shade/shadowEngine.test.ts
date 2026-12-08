@@ -78,9 +78,9 @@ describe("ShadowEngine (tower + house, lon/lat round trip)", () => {
   it("sun-hours: lit cells gain the weight; image is the grid size and has the lon/lat bounds", () => {
     eng.hours.reset();
     eng.shadows(noon, 0.5);
-    eng.shadows({ altitude: -3, azimuth: 270 }, 0.5); // night: ignored
+    eng.shadows({ altitude: -3, azimuth: 270 }, 0.5); // night: counts toward the total, lights nothing
     const { lit, grid, total } = eng.hours;
-    expect(total).toBe(0.5);
+    expect(total).toBe(1);
     expect(grid.width).toBe(200);
     expect(grid.height).toBe(200);
     const shaded = lit.reduce((n, v) => n + (v === 0 ? 1 : 0), 0);
@@ -89,6 +89,80 @@ describe("ShadowEngine (tower + house, lon/lat round trip)", () => {
     expect(img.data.length).toBe(200 * 200 * 4);
     expect(img.bounds[0]).toBeCloseTo(bbox[0], 9);
     expect(img.bounds[3]).toBeCloseTo(bbox[3], 9);
+  });
+});
+
+describe("ShadowEngine edge cases", () => {
+  const bbox = [...fr.toLonLat(-100, -100), ...fr.toLonLat(100, 100)] as BBox;
+  const noon = { altitude: 45, azimuth: 180 };
+  const shadedCells = (e: ShadowEngine) =>
+    e.hours.lit.reduce((n, v) => n + (v === 0 ? 1 : 0), 0);
+
+  it("overlapping footprints, both shaded: overlap counts as shade (nonzero union)", () => {
+    // two 10 m houses overlapping by 5 m (x 0..10 and 5..15, y 20..30) behind a 40 m tower (y 0..10, x 0..20):
+    // at dh 30 the tower shades y 10..40 → both roofs fully; union of roofs = 15 × 10 = 150
+    const fc: Buildings = {
+      type: "FeatureCollection",
+      features: [
+        building("tower", 40, 0, 0, 20, 10),
+        building("a", 10, 0, 20, 10, 30),
+        building("b", 10, 5, 20, 15, 30),
+      ],
+    };
+    const e = new ShadowEngine(fc, [LAT0, LON0], bbox);
+    const f = e.shadows(noon, 1);
+    expect(f.roofs.map((r) => r.id).sort()).toEqual(["a", "b"]);
+    // ground: tower shadow y 10..50 × x 0..20 (800) − footprints (150) + houses' own shadow y 30..40 × 15
+    // (inside the tower shadow already) → 650; plus roofs 150 → 800 shaded cells
+    expect(shadedCells(e)).toBe(800);
+  });
+
+  it("courtyard holes from GeoJSON reach the prism (courtyard ground is shaded, not roof)", () => {
+    const outer = [
+      [0, 0],
+      [30, 0],
+      [30, 30],
+      [0, 30],
+      [0, 0],
+    ].map(([x, y]) => fr.toLonLat(x, y));
+    const hole = [
+      [10, 10],
+      [10, 20],
+      [20, 20],
+      [20, 10],
+      [10, 10],
+    ].map(([x, y]) => fr.toLonLat(x, y));
+    const fc: Buildings = {
+      type: "FeatureCollection",
+      features: [
+        {
+          ...building("c", 10, 0, 0, 30, 30),
+          geometry: { type: "Polygon", coordinates: [outer, hole] },
+        },
+      ],
+    };
+    const e = new ShadowEngine(fc, [LAT0, LON0], bbox);
+    expect(polygonArea(e.shadows(noon).ground.map(toLocal))).toBeCloseTo(
+      400,
+      1
+    ); // courtyard 100 + north strip 300
+  });
+
+  it("night frames add to the total only; azimuth 359.9996° shares the 0° cache key", () => {
+    const fc: Buildings = {
+      type: "FeatureCollection",
+      features: [building("t", 20, 0, 0, 10, 10)],
+    };
+    const e = new ShadowEngine(fc, [LAT0, LON0], bbox);
+    e.shadows(noon, 1);
+    e.shadows({ altitude: -5, azimuth: 300 }, 1);
+    expect(e.hours.total).toBe(2);
+    expect(e.hours.frames).toBe(2);
+    expect(Math.max(...e.hours.lit)).toBe(1);
+    expect(e.shadows({ altitude: 30, azimuth: 0 }).ms).toBeGreaterThan(0);
+    const wrapped = e.shadows({ altitude: 30, azimuth: 359.9996 });
+    expect(wrapped.sun.azimuth).toBe(0);
+    expect(wrapped.ms).toBe(0); // cache hit
   });
 });
 

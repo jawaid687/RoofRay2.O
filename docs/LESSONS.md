@@ -99,3 +99,18 @@ Newest last. Keep entries short.
 
 - **What:** the sun-hours grid used `ceil((x1 − x0)/cell)`; after `toLonLat → toLocal` an edge sat at 100.0000000001 m, giving 201 columns instead of 200.
 - **Rule:** any `ceil`/`floor` on a coordinate that went through a float conversion gets an explicit epsilon (`EDGE_EPS`), and a test with an integer-aligned extent that went through the round trip.
+
+### 2026-12-09 — Benchmark measured a different workload than production (found by code review)
+
+- **What:** the Day 4 bench called `ShadowScene` directly for the 612 `in_area` roofs, while `ShadowEngine` shades 641 bbox-overlapping roofs, and the demo city is 100 % convex, so the concave path was never timed. Benchmarked through the engine, low sun took 136 ms (convex) and **1.9 s** (L-shaped city) per frame, against a 150 ms budget. Fixed with convex pieces + an exact occluder test (36 ms / 96 ms).
+- **Rule:** benchmark through the same entry point production uses, report medians of several uncached runs, and include a variant of the input that exercises every code path (here: concave footprints). Claim budgets only from that run.
+
+### 2026-12-09 — Unstated geometric preconditions (even-odd fill, footprint holes)
+
+- **What:** the sun-hours rasteriser used even-odd over all rings and the spec text said "ground and roof shadows are disjoint", which silently assumed footprints never overlap; overlapping footprints (common in OSM) would have shown shaded overlaps as lit. The engine also read only `coordinates[0]`, dropping courtyards. The demo had neither case, so every test passed.
+- **Rule:** when an algorithm relies on a property of the input (disjoint, convex, hole-free, sorted), either remove the reliance (nonzero union, holes supported) or assert it, and add a test input that violates it. Synthetic data must include overlaps, holes and concave shapes.
+
+### 2026-12-09 — Promise wrapper with no failure path
+
+- **What:** `ShadowClient` resolved calls only on `onmessage`; a worker that failed to load or crashed left every awaited frame pending forever, which would freeze the planned playback loop.
+- **Rule:** every request/response wrapper (worker, fetch, socket) rejects all pending calls on the channel's error/close events and refuses later calls; test it with a fake channel.
