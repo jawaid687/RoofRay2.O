@@ -295,7 +295,17 @@ Unchanged: Earth Engine auth (user action), tippecanoe/GDAL (sudo, not blocking)
 - **Manifest `utm_epsg`** (schema `web_export.md` first), ENGINE_VERSION **0.3.3**, demo rebuilt.
 - **Roof** `web/src/roof/roof.ts`: `roofFromChunk` (cells, footprint, usable → local true-north frame), `cellCornersLonLat` (display squares), `roofStats` (roof/usable area, mean kWh/m², shading loss mean/p90).
 - **Layout** `web/src/roof/layout.ts`: `rowPitch`, `rectInPolygon` (centre + Liang–Barsky edge test), `candidateGrid` (4×4 offsets), `cellsUnderSlots` (bucket index), `candidates` (per-slot POA, shading loss, DC, est. AC), `applyPreset` max / roi / match. FINANCE_MODEL §2 "Implementation" paragraph. Tests `layout.test.ts`: pitch by hand, notch case, exact 95-slot rectangle, rotated L no-overlap, brute-force cell lookup, presets on a half-shaded roof, real demo chunk vs pyproj and panel POA = mean cell heatmap (< 1e-4).
-- **New assumptions:** `layout.panel_gap`, `layout.pitch_date`, `layout.pitch_hours`, `layout.offset_steps`, `layout.min_cells_per_m2`.
+- **New assumptions:** `layout.panel_gap`, `layout.pitch_date`, `layout.pitch_hours`, `layout.offset_steps`.
+
+**Code-review fixes (same checkpoint, second commit):**
+
+- Bifacial: the spec now says explicitly that the front side keeps the ground term and the rear side is the gain factor (§6/§7 agreed; the code was already doing this).
+- Chunk `footprint_utm` / `usable_utm` are MultiPolygon coordinates with holes (schema `binary_container.md` first, ENGINE_VERSION **0.3.4**); `rectInRings` works on any set of rings under even-odd (holes, parts, even self-intersecting rings), so `layout.min_cells_per_m2` was removed.
+- `pitchSuns(lat, lon, year)` reads `layout.pitch_date`/`pitch_hours` (21 Dec 2023, Dhaka: 26.3°/134.6° and 25.1°/226.7° → PERC at 22° pitch 3.36 m).
+- Tests added: the ROI cutoff at exactly the limit, holes/parts/bow-tie, bucket index vs brute force on integer-aligned cells at 3 azimuths, pitch suns. ROI test reads the assumption instead of 0.15.
+- Losses: every `losses.*` key (LID only for `lid`), in sorted order, in both implementations (no hand-kept list). `systemFromDc` inlined, a library `assert` removed, `Rect` type, a shared cell-corner helper, `polygonArea` reused, clearer names.
+- Not changed: `cellCornersLonLat` / `roofStats` (used by the UI next); degradation stays in the finance model (Day 6).
+- After the fixes: pytest **78 passed**, vitest **95 passed**, 2 skipped, tsc clean.
 - **Fixtures** (`uv run python -m roofray.web_fixtures`, now needs `just pipeline demo` first): `energy.json` + `energy_sun.bin` (620 KB), `chunk_sample.bin/json`, `utm.json`.
 
 | Check                | Result                                                         |
@@ -307,12 +317,11 @@ Unchanged: Earth Engine auth (user action), tippecanoe/GDAL (sudo, not blocking)
 
 ### Not done yet (resume here — Day 5 continued)
 
-1. **Roof worker + protocol** (`roof/roof.worker.ts`, client with the ShadowClient failure path): load sun.bin once per area, chunk per building, compute pitch suns from `solarPosition.ts` at `layout.pitch_date`/`pitch_hours` (year of `sun.bin`), candidates for all 4 panel types, presets.
+1. **Roof worker + protocol** (`roof/roof.worker.ts`, client with the ShadowClient failure path): load sun.bin once per area, chunk per building, `pitchSuns` at the area centroid (year of `sun.bin`), candidates for all 4 panel types, presets.
 2. **Store/UI:** building click → select (`selectedBuilding`), roof cell heatmap layer (`cellCornersLonLat`, z = roof height in 3D), usable outline, panel rectangles coloured by shading loss, roof panel in `Panel.tsx` (area, usable, shading loss, max panels, kWp, kWh/yr, specific yield, monthly), preset buttons + target kWh input, tilt slider.
 3. **Catalogue switcher + "next best":** rank by annual kWh (Match preset: by fewest kWp) until IRR exists (Day 6); say so in the UI.
 4. Python `layout_ref` is still empty (the energy model is the parity-tested part; the layout is TS-only, tested in vitest).
-5. Known limitation: `usable_utm` drops footprint holes (`_ring` = exterior only); the min-cells rule rejects slots over courtyards. Better: export holes (schema change).
-6. Carried over: panel scroll at ≤ 820 px, 2.3 MB bundle, 1,964 → 1,965 patches.
+5. Carried over: panel scroll at ≤ 820 px, 2.3 MB bundle, 1,964 → 1,965 patches.
 
 ### Open / blocked
 

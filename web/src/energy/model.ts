@@ -6,7 +6,7 @@
  *   per panel:         POA = S·v̄[patch] + D·s̄ + G;  Faiman T_c;  PVWatts DC
  *   per system:        Σ DC · losses · (1 + bifacial) → min(η · DC, AC rating);  mean of sub-samples × 1 h
  */
-import { A } from "../data/assumptions";
+import { A, keysWithPrefix } from "../data/assumptions";
 import type { Container } from "../data/bin";
 import { aoiProjection, airmassKY, iamAshrae, perez } from "./perez";
 import { RAD } from "../shade/angles";
@@ -37,7 +37,7 @@ export function sunInputs(c: Container): SunInputs {
     n_patches: number;
     time_start_utc: string;
   };
-  const b = (k: string) => c.blocks[k].data;
+  const block = (k: string) => c.blocks[k].data;
   const t0 = Date.parse(m.time_start_utc);
   if (!Number.isFinite(t0))
     throw new Error(`sun.bin: bad time_start_utc ${m.time_start_utc}`);
@@ -48,15 +48,15 @@ export function sunInputs(c: Container): SunInputs {
     nHours: m.n_hours,
     nSub: m.n_sub,
     nPatches: m.n_patches,
-    zenith: b("zenith") as Float32Array,
-    azimuth: b("azimuth") as Float32Array,
-    patch: b("patch") as Int16Array,
-    ghi: b("ghi") as Float32Array,
-    dni: b("dni") as Float32Array,
-    dhi: b("dhi") as Float32Array,
-    dniExtra: b("dni_extra") as Float32Array,
-    temp: b("temp") as Float32Array,
-    wind: b("wind") as Float32Array,
+    zenith: block("zenith") as Float32Array,
+    azimuth: block("azimuth") as Float32Array,
+    patch: block("patch") as Int16Array,
+    ghi: block("ghi") as Float32Array,
+    dni: block("dni") as Float32Array,
+    dhi: block("dhi") as Float32Array,
+    dniExtra: block("dni_extra") as Float32Array,
+    temp: block("temp") as Float32Array,
+    wind: block("wind") as Float32Array,
     month,
   };
 }
@@ -157,21 +157,15 @@ export interface PanelElectrical {
   lid: boolean;
 }
 
-const LOSS_KEYS = [
-  "losses.soiling",
-  "losses.wiring",
-  "losses.mismatch",
-  "losses.connections",
-  "losses.nameplate",
-  "losses.availability",
-];
+// every `losses.*` assumption is a multiplicative DC loss, LID only for `lid` panels (SHADE_ENGINE §7)
+const LID_KEY = "losses.lid_poly";
 
-/** Π(1 − loss) (LID only for `lid` panels) × (1 + bifacial gain). */
+/** Π(1 − loss) × (1 + bifacial rear gain); the rear side is the gain factor, the front gets the full POA (§6). */
 export function lossFactor(p: PanelElectrical): number {
-  let f = 1;
-  for (const k of LOSS_KEYS) f *= 1 - A(k);
-  if (p.lid) f *= 1 - A("losses.lid_poly");
-  return f * (1 + (p.bifacial ? A("bifacial.gain") : 0));
+  let factor = 1;
+  for (const k of keysWithPrefix("losses."))
+    if (p.lid || k !== LID_KEY) factor *= 1 - A(k);
+  return factor * (1 + (p.bifacial ? A("bifacial.gain") : 0));
 }
 
 /** Smallest standard inverter ≥ kWp / DC-AC ratio; above the largest, as many of the largest as needed (W). */
@@ -244,18 +238,7 @@ export function systemEnergy(
     panelDcKwh[j] = r.dcKwh;
     panelPoaKwhM2[j] = r.poaKwhM2;
   });
-  return systemFromDc(sun, acc, p, acRatedW, panelDcKwh, panelPoaKwhM2);
-}
-
-/** Losses + inverter on an accumulated per-sub-sample raw DC series (W). */
-export function systemFromDc(
-  sun: SunInputs,
-  acc: Float64Array,
-  p: PanelElectrical,
-  acRatedW: number,
-  panelDcKwh = new Float64Array(0),
-  panelPoaKwhM2 = new Float64Array(0)
-): SystemEnergy {
+  // losses + inverter on the accumulated per-sub-sample raw DC (W)
   const loss = lossFactor(p);
   const eta = A("inverter.efficiency");
   const monthly = new Float64Array(12);

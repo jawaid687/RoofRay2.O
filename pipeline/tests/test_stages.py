@@ -114,7 +114,7 @@ def test_pipeline_stages_end_to_end(env):
     tot = 0
     for bid in b["id"]:
         h, blk = read_bin(ex / "chunks" / f"{bid}.bin")
-        assert h["meta"]["n_cells"] == blk["vis"].shape[0] and h["meta"]["usable_utm"]
+        assert h["meta"]["n_cells"] == blk["vis"].shape[0] and h["meta"]["usable_utm"][0][0]
         x0, y0 = h["meta"]["origin_utm"]
         ij = blk["cell_ij"].astype(float)
         fp = b.set_index("id").loc[bid, "geometry"].buffer(0.75)

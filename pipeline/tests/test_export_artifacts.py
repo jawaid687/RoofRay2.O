@@ -37,10 +37,27 @@ def test_chunk_cell_offsets_and_usable():
     # cell centre from (i, j) reproduces the input centres
     np.testing.assert_allclose(meta["origin_utm"][0] + ij[:, 0] + 0.5, cx + 0.5)
     np.testing.assert_allclose(meta["origin_utm"][1] - ij[:, 1] - 0.5, cy - 0.5)
-    usable = np.array(meta["usable_utm"])
+    assert len(meta["usable_utm"]) == 1 and len(meta["usable_utm"][0]) == 1  # one polygon, no holes
+    usable = np.array(meta["usable_utm"][0][0])
     assert usable[:, 0].min() == pytest.approx(1001.3) and usable[:, 1].max() == pytest.approx(2007.0)
     _, out = decode(encode("chunk", meta, blocks))
     assert out["monthly_kwh_m2"].shape == (n, 12)
+
+
+def test_polygons_export_keeps_parts_and_holes():
+    """usable_utm / footprint_utm carry every part and every courtyard (schema binary_container.md)."""
+    from roofray.export.artifacts import _polygons
+
+    court = box(0, 0, 20, 20).difference(box(8, 8, 12, 12))
+    u = usable_polygon(court, 1.0, 2.0)
+    out = _polygons(u)
+    assert len(out) == 1 and len(out[0]) == 2  # exterior + courtyard (grown by the setback)
+    hole = np.array(out[0][1])
+    assert hole[:, 0].min() == pytest.approx(7.0) and hole[:, 0].max() == pytest.approx(13.0)
+    two = usable_polygon(unary_union([box(0, 0, 10, 10), box(20, 0, 30, 10)]), 1.0, 2.0)
+    assert len(_polygons(two)) == 2
+    assert out[0][0][0] == out[0][0][-1]  # closed rings
+    assert _polygons(box(0, 0, 1, 1).buffer(-2)) == []
 
 
 def test_usable_polygon_drops_slivers():

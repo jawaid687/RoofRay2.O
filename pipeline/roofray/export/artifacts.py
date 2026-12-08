@@ -45,15 +45,16 @@ def sun_blocks(sun: SunTable, tmy: pd.DataFrame) -> dict[str, np.ndarray]:
     }
 
 
-def _ring(geom) -> list[list[float]]:
-    """Exterior ring (largest part) as [[x, y], ...] rounded to cm; [] if empty."""
+def _polygons(geom) -> list[list[list[list[float]]]]:
+    """(Multi)Polygon → GeoJSON-style MultiPolygon coordinates [polygon][ring][vertex] = [x, y], rounded to cm.
+
+    Ring 0 of each polygon is the exterior, the rest are holes (courtyards); rings are closed. [] if empty.
+    """
     if geom is None or geom.is_empty:
         return []
-    if isinstance(geom, MultiPolygon):
-        geom = max(geom.geoms, key=lambda g: g.area)
-    if not isinstance(geom, Polygon):
-        return []
-    return [[round(x, 2), round(y, 2)] for x, y in geom.exterior.coords]
+    parts = [g for g in getattr(geom, "geoms", [geom]) if isinstance(g, Polygon) and not g.is_empty]
+    ring = lambda r: [[round(x, 2), round(y, 2)] for x, y in r.coords]  # noqa: E731
+    return [[ring(p.exterior)] + [ring(h) for h in p.interiors] for p in parts]
 
 
 def usable_polygon(footprint, setback: float, min_width: float):
@@ -83,7 +84,7 @@ def chunk(bid: str, row: pd.Series, footprint, usable, cell_x: np.ndarray, cell_
         raise ValueError(f"building {bid} too large for uint16 cell offsets")
     meta = {
         "id": bid, "height_m": round(float(row["height_m"]), 2), "height_conf": round(float(row["height_conf"]), 3),
-        "footprint_utm": _ring(footprint), "usable_utm": _ring(usable),
+        "footprint_utm": _polygons(footprint), "usable_utm": _polygons(usable),
         "origin_utm": [x0, y0], "cell_m": 1.0, "n_cells": int(vis.shape[0]), "n_patches": int(n_patches),
         "words_per_cell": int(vis.shape[1]), "engine_version": engine_version,
     }

@@ -139,7 +139,7 @@ def chunk_sample(data: bytes) -> dict:
     i, j = (int(v) for v in b["cell_ij"][0])
     x0, y0 = m["origin_utm"]
     cell0 = tr.transform(x0 + i + 0.5, y0 - j - 0.5)
-    fp = [list(tr.transform(x, y)) for x, y in m["footprint_utm"]]
+    fp = [list(tr.transform(x, y)) for x, y in m["footprint_utm"][0][0]]
     return {"id": m["id"], "n_cells": m["n_cells"], "cell0_lonlat": list(cell0), "footprint_lonlat": fp,
             "kwh_m2_yr_mean": float(b["kwh_m2_yr"].mean()), "shading_loss_mean": float(b["shading_loss"].mean())}
 

@@ -95,7 +95,7 @@ All little-endian. Layout: `[u32 header_len][header JSON (utf-8, padded to 4 byt
 
 ### `chunks/{id}.bin`
 
-Header fields: `id, height_m, height_conf, footprint_utm (ring), usable_utm (ring after setback), origin_utm [x0,y0], cell_m, n_cells, n_patches, words_per_cell, engine_version`.
+Header fields: `id, height_m, height_conf, footprint_utm, usable_utm (MultiPolygon coordinates incl. holes; usable = after setback + sliver rule), origin_utm [x0,y0], cell_m, n_cells, n_patches, words_per_cell, engine_version`.
 
 | Block            | dtype   | shape                             |
 | ---------------- | ------- | --------------------------------- |

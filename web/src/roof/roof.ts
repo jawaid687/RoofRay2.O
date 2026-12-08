@@ -5,14 +5,23 @@
  */
 import type { Container } from "../data/bin";
 import type { Utm } from "../geo/utm";
-import type { LocalFrame, Pair, Ring } from "../shade/geometry";
+import {
+  polygonArea,
+  type LocalFrame,
+  type MultiPolygon,
+  type Pair,
+  type Ring,
+} from "../shade/geometry";
+
+/** GeoJSON-style MultiPolygon coordinates [polygon][ring][vertex] = [x, y], rings closed (schema). */
+export type UtmMultiPolygon = number[][][][];
 
 export interface ChunkMeta {
   id: string;
   height_m: number;
   height_conf: number;
-  footprint_utm: number[][];
-  usable_utm: number[][];
+  footprint_utm: UtmMultiPolygon;
+  usable_utm: UtmMultiPolygon;
   origin_utm: [number, number];
   cell_m: number;
   n_cells: number;
@@ -35,23 +44,44 @@ export interface Roof {
   monthly: Float32Array; // [n_cells·12]
   cx: Float64Array; // cell centres, local metres (E)
   cy: Float64Array; //                            (N)
-  footprint: Ring; // local metres, not closed
-  usable: Ring; // footprint − setback − slivers (pipeline); [] when nothing is usable
+  footprint: MultiPolygon; // local metres, rings not closed, holes kept
+  usable: MultiPolygon; // footprint − setback − slivers (pipeline); [] when nothing is usable
   cellM: number;
+}
+
+/** Corner (or centre, with ½) of cell k, offset (fx, fy) ∈ [0, 1]² from its north-west corner, in lon/lat. */
+function cellLonLat(
+  m: ChunkMeta,
+  ij: Uint16Array,
+  k: number,
+  fx: number,
+  fy: number,
+  utm: Utm
+): Pair {
+  const [x0, y0] = m.origin_utm;
+  // cell centre = x0 + i + ½, y0 − j − ½ (binary_container.md)
+  return utm.inverse(
+    x0 + (ij[2 * k] + fx) * m.cell_m,
+    y0 - (ij[2 * k + 1] + fy) * m.cell_m
+  );
 }
 
 /** UTM ring → local ring (drops the closing vertex). */
 function ringToLocal(r: number[][], utm: Utm, frame: LocalFrame): Ring {
-  const out: Ring = r.map(([x, y]) => {
-    const [lon, lat] = utm.inverse(x, y);
-    return frame.toLocal(lon, lat);
-  });
+  const out: Ring = r.map(([x, y]) => frame.toLocal(...utm.inverse(x, y)));
   if (out.length > 1) {
     const [a, b] = [out[0], out[out.length - 1]];
     if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-9) out.pop();
   }
   return out;
 }
+
+const toLocal = (
+  mp: UtmMultiPolygon,
+  utm: Utm,
+  frame: LocalFrame
+): MultiPolygon =>
+  mp.map((poly) => poly.map((r) => ringToLocal(r, utm, frame)));
 
 export function roofFromChunk(c: Container, utm: Utm, frame: LocalFrame): Roof {
   if (c.kind !== "chunk")
@@ -61,15 +91,8 @@ export function roofFromChunk(c: Container, utm: Utm, frame: LocalFrame): Roof {
   const n = m.n_cells;
   const cx = new Float64Array(n);
   const cy = new Float64Array(n);
-  const [x0, y0] = m.origin_utm;
-  const s = m.cell_m;
   for (let k = 0; k < n; k++) {
-    // cell centre = x0 + i + ½, y0 − j − ½ (binary_container.md)
-    const [lon, lat] = utm.inverse(
-      x0 + (ij[2 * k] + 0.5) * s,
-      y0 - (ij[2 * k + 1] + 0.5) * s
-    );
-    const p = frame.toLocal(lon, lat);
+    const p = frame.toLocal(...cellLonLat(m, ij, k, 0.5, 0.5, utm));
     cx[k] = p[0];
     cy[k] = p[1];
   }
@@ -87,51 +110,39 @@ export function roofFromChunk(c: Container, utm: Utm, frame: LocalFrame): Roof {
     monthly: c.blocks.monthly_kwh_m2.data as Float32Array,
     cx,
     cy,
-    footprint: ringToLocal(m.footprint_utm, utm, frame),
-    usable: ringToLocal(m.usable_utm, utm, frame),
-    cellM: s,
+    footprint: toLocal(m.footprint_utm, utm, frame),
+    usable: toLocal(m.usable_utm, utm, frame),
+    cellM: m.cell_m,
   };
 }
+
+const CORNERS: Pair[] = [
+  [0, 0],
+  [1, 0],
+  [1, 1],
+  [0, 1],
+];
 
 /** Cell squares (UTM-aligned, so slightly rotated on the map) as lon/lat corners: [n·4] pairs, for display. */
 export function cellCornersLonLat(c: Container, utm: Utm): Float64Array {
   const m = c.meta as unknown as ChunkMeta;
   const ij = c.blocks.cell_ij.data as Uint16Array;
   const out = new Float64Array(m.n_cells * 8);
-  const [x0, y0] = m.origin_utm;
-  const s = m.cell_m;
-  const corner: Pair[] = [
-    [0, 0],
-    [1, 0],
-    [1, 1],
-    [0, 1],
-  ];
-  for (let k = 0; k < m.n_cells; k++) {
-    for (let q = 0; q < 4; q++) {
-      const [lon, lat] = utm.inverse(
-        x0 + (ij[2 * k] + corner[q][0]) * s,
-        y0 - (ij[2 * k + 1] + corner[q][1]) * s
-      );
+  for (let k = 0; k < m.n_cells; k++)
+    CORNERS.forEach(([fx, fy], q) => {
+      const [lon, lat] = cellLonLat(m, ij, k, fx, fy, utm);
       out[k * 8 + q * 2] = lon;
       out[k * 8 + q * 2 + 1] = lat;
-    }
-  }
+    });
   return out;
 }
 
 export interface RoofStats {
   roofAreaM2: number; // n_cells × cell area
-  usableAreaM2: number;
+  usableAreaM2: number; // all parts, courtyards excluded
   meanKwhM2: number; // default tilt, unweighted cell mean
   shadingLossMean: number;
   shadingLossP90: number;
-}
-
-export function ringArea(r: Ring): number {
-  let a = 0;
-  for (let i = 0, j = r.length - 1; i < r.length; j = i++)
-    a += r[j][0] * r[i][1] - r[i][0] * r[j][1];
-  return Math.abs(a) / 2;
 }
 
 export function roofStats(r: Roof): RoofStats {
@@ -144,7 +155,7 @@ export function roofStats(r: Roof): RoofStats {
   const sorted = Float32Array.from(r.loss).sort();
   return {
     roofAreaM2: r.nCells * r.cellM * r.cellM,
-    usableAreaM2: ringArea(r.usable),
+    usableAreaM2: polygonArea(r.usable),
     meanKwhM2: r.nCells ? kwh / r.nCells : 0,
     shadingLossMean: r.nCells ? loss / r.nCells : 0,
     shadingLossP90: r.nCells

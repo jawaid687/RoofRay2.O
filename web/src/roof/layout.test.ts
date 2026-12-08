@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { A } from "../data/assumptions";
 import { decode } from "../data/bin";
 import { orientation, sunInputs } from "../energy/model";
 import { Utm } from "../geo/utm";
@@ -10,8 +11,11 @@ import {
   candidateGrid,
   candidates,
   cellsUnderSlots,
-  rectInPolygon,
+  pitchSuns,
+  rectInRings,
   rowPitch,
+  toRow,
+  type Grid,
   type PanelType,
 } from "./layout";
 import { roofFromChunk, roofStats, type Roof } from "./roof";
@@ -48,13 +52,20 @@ describe("row pitch", () => {
   });
 });
 
-describe("rectInPolygon", () => {
+const R = (a0: number, a1: number, b0: number, b1: number) => ({
+  a0,
+  a1,
+  b0,
+  b1,
+});
+
+describe("rectInRings", () => {
   const sq = box(10, 10);
   it("inside, touching edges, crossing", () => {
-    expect(rectInPolygon(1, 2, 1, 2, sq)).toBe(true);
-    expect(rectInPolygon(0, 10, 0, 10, sq)).toBe(true); // exactly the polygon
-    expect(rectInPolygon(9, 11, 1, 2, sq)).toBe(false);
-    expect(rectInPolygon(20, 21, 1, 2, sq)).toBe(false);
+    expect(rectInRings(R(1, 2, 1, 2), [sq])).toBe(true);
+    expect(rectInRings(R(0, 10, 0, 10), [sq])).toBe(true); // exactly the polygon
+    expect(rectInRings(R(9, 11, 1, 2), [sq])).toBe(false);
+    expect(rectInRings(R(20, 21, 1, 2), [sq])).toBe(false);
   });
   it("a notch through the rect with corners and centre inside is rejected", () => {
     // square with a thin slot cut from the top down to y = 3, at x ∈ [4.9, 5.1]
@@ -68,16 +79,67 @@ describe("rectInPolygon", () => {
       [4.9, 10],
       [0, 10],
     ];
-    expect(rectInPolygon(3, 7, 2, 2.9, notched)).toBe(true);
-    expect(rectInPolygon(3, 7, 2, 4, notched)).toBe(false); // centre (5, 3) on the slot tip, corners inside
-    expect(rectInPolygon(3, 4.5, 2, 9, notched)).toBe(true);
+    expect(rectInRings(R(3, 7, 2, 2.9), [notched])).toBe(true);
+    expect(rectInRings(R(3, 7, 2, 4), [notched])).toBe(false); // centre (5, 3) on the slot tip
+    expect(rectInRings(R(3, 4.5, 2, 9), [notched])).toBe(true);
+  });
+  it("courtyard holes and separate parts", () => {
+    const hole: Ring = [
+      [4, 4],
+      [6, 4],
+      [6, 6],
+      [4, 6],
+    ];
+    expect(rectInRings(R(4.5, 5.5, 4.5, 5.5), [sq, hole])).toBe(false); // inside the courtyard
+    expect(rectInRings(R(3, 7, 1, 5), [sq, hole])).toBe(false); // overlaps it
+    expect(rectInRings(R(1, 3, 1, 3), [sq, hole])).toBe(true);
+    expect(rectInRings(R(4, 6, 6, 8), [sq, hole])).toBe(true); // touches the hole's edge only
+    const right: Ring = [
+      [20, 0],
+      [30, 0],
+      [30, 10],
+      [20, 10],
+    ];
+    expect(rectInRings(R(21, 22, 1, 2), [sq, right])).toBe(true);
+    expect(rectInRings(R(9, 21, 1, 2), [sq, right])).toBe(false); // spans the gap
+  });
+  it("self-intersecting ring: the even-odd region, no crash", () => {
+    const bowtie: Ring = [
+      [0, 0],
+      [10, 10],
+      [10, 0],
+      [0, 10],
+    ]; // two triangles meeting at (5, 5)
+    expect(rectInRings(R(0.5, 2, 4, 6), [bowtie])).toBe(true); // left lobe
+    expect(rectInRings(R(4, 6, 1, 2), [bowtie])).toBe(false); // bottom notch: outside
+    expect(rectInRings(R(4, 6, 4, 6), [bowtie])).toBe(false); // across the crossing
+  });
+});
+
+describe("pitch suns", () => {
+  it("21 Dec 09:00 and 15:00 Dhaka: low winter sun, east and west of south", () => {
+    const [am, pm] = pitchSuns(23.75, 90.38, 2023);
+    expect(A<number[]>("layout.pitch_hours")).toEqual([9, 15]);
+    expect(am.altitude).toBeGreaterThan(20);
+    expect(am.altitude).toBeLessThan(32);
+    expect(am.azimuth).toBeGreaterThan(125);
+    expect(am.azimuth).toBeLessThan(150);
+    expect(pm.azimuth).toBeGreaterThan(210);
+    expect(pm.azimuth).toBeLessThan(235);
+    const p = rowPitch(PERC.length_m, 22, 180, [am, pm]);
+    console.log(
+      `pitch suns ${am.altitude.toFixed(1)}°/${am.azimuth.toFixed(1)}°, ${pm.altitude.toFixed(1)}°/${pm.azimuth.toFixed(1)}° → PERC 22° pitch ${p.toFixed(2)} m`
+    );
+    expect(p).toBeGreaterThan(
+      PERC.length_m * Math.cos((22 * Math.PI) / 180) + 1
+    );
   });
 });
 
 describe("candidate grid", () => {
   it("fills a 20 × 10 m rectangle exactly (flat panels, no gap)", () => {
     const g = candidateGrid(
-      box(20, 10),
+      [[box(20, 10)]],
       { length_m: 2, width_m: 1 },
       0,
       180,
@@ -105,7 +167,9 @@ describe("candidate grid", () => {
       ],
       17
     );
-    const g = candidateGrid(L, PERC, 22, 180, [{ altitude: 35, azimuth: 140 }]);
+    const g = candidateGrid([[L]], PERC, 22, 180, [
+      { altitude: 35, azimuth: 140 },
+    ]);
     expect(g.slots.length).toBeGreaterThan(10);
     const sorted = [...g.slots].sort((p, q) => p.b0 - q.b0 || p.a0 - q.a0);
     for (let i = 0; i < sorted.length; i++)
@@ -149,8 +213,8 @@ function syntheticRoof(): Roof {
     monthly: new Float32Array(n * 12),
     cx,
     cy,
-    footprint: box(W, H),
-    usable: box(W, H),
+    footprint: [[box(W, H)]],
+    usable: [[box(W, H)]],
     cellM: 1,
   };
 }
@@ -171,6 +235,42 @@ describe("cells under slots", () => {
       expect(Array.from(fast[i]).sort((x, y) => x - y)).toEqual(brute);
       expect(brute.length).toBeGreaterThanOrEqual(2);
     });
+  });
+});
+
+describe("cells under slots, integer-aligned cells and slot edges", () => {
+  it("the bucket index finds exactly what a brute-force scan finds (no epsilon needed)", () => {
+    const roof = syntheticRoof();
+    for (let k = 0; k < roof.nCells; k++) {
+      roof.cx[k] -= 0.5; // centres on integers: every slot edge below sits on a row/column of centres
+      roof.cy[k] -= 0.5;
+    }
+    for (const az of [180, 90, 197]) {
+      const slots = [];
+      for (let a0 = -30; a0 < 30; a0 += 1)
+        for (let b0 = -30; b0 < 30; b0 += 1.5) slots.push({ a0, b0 });
+      const g: Grid = {
+        pitch: 2,
+        depth: 2,
+        width: 2,
+        stepA: 2,
+        offset: [0, 0],
+        slots,
+      };
+      const fast = cellsUnderSlots(roof, g, az);
+      let total = 0;
+      slots.forEach((s, i) => {
+        const brute: number[] = [];
+        for (let k = 0; k < roof.nCells; k++) {
+          const [a, b] = toRow([roof.cx[k], roof.cy[k]], az);
+          if (a >= s.a0 && a < s.a0 + 2 && b >= s.b0 && b < s.b0 + 2)
+            brute.push(k);
+        }
+        expect(Array.from(fast[i]).sort((x, y) => x - y)).toEqual(brute);
+        total += brute.length;
+      });
+      expect(total).toBeGreaterThan(0);
+    }
   });
 });
 
@@ -229,7 +329,10 @@ describe("real demo chunk → roof", () => {
     meta.footprint_lonlat.slice(0, -1).forEach((p, i) => {
       const q = frame.toLocal(...p);
       expect(
-        Math.hypot(roof.footprint[i][0] - q[0], roof.footprint[i][1] - q[1])
+        Math.hypot(
+          roof.footprint[0][0][i][0] - q[0],
+          roof.footprint[0][0][i][1] - q[1]
+        )
       ).toBeLessThan(1e-3);
     });
     const st = roofStats(roof);
@@ -239,10 +342,14 @@ describe("real demo chunk → roof", () => {
   });
   it("layout on the real roof: every candidate on roof cells, POA near the cell heatmap", () => {
     const o = orientation(sun, 22, 180);
-    const set = candidates(roof, sun, o, PERC, [
-      { altitude: 30, azimuth: 140 },
-      { altitude: 30, azimuth: 220 },
-    ]);
+    const set = candidates(
+      roof,
+      sun,
+      o,
+      PERC,
+      pitchSuns(23.7501, 90.379, 2023)
+    );
+    expect(set.rejectedNoCells).toBe(0);
     expect(set.candidates.length).toBeGreaterThan(0);
     for (const c of set.candidates) {
       let mean = 0;
@@ -252,7 +359,7 @@ describe("real demo chunk → roof", () => {
       expect(Math.abs(c.poaKwhM2 - mean) / mean).toBeLessThan(1e-4);
     }
     console.log(
-      `demo roof ${roof.id}: ${set.candidates.length} panels (${set.rejectedOffRoof} off-roof), pitch ${set.grid.pitch.toFixed(2)} m`
+      `demo roof ${roof.id}: ${set.candidates.length} panels, pitch ${set.grid.pitch.toFixed(2)} m`
     );
   });
 });

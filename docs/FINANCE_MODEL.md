@@ -23,7 +23,7 @@ Each entry also has `price_bdt_per_w`, `source`, `retrieved`.
    ```
    rise  = L · sin β
    depth = L · cos β
-   gap   = rise · cos(A_s − A_p) / tan α_s      # at the worst of 09:00 / 15:00 on 21 Dec
+   gap   = rise · cos(A_s − A_p) / tan α_s      # at the worst of 09:00 / 15:00 on 21 Dec; 0 when cos ≤ 0
    pitch = depth + gap
    ```
 4. **Candidate grid**: rows E–W at `pitch`, panels at width + 0.02 m. Try a 4 × 4 sub-grid of origin offsets; keep the offset that fits the most panels fully inside the usable polygon.
@@ -34,7 +34,7 @@ Each entry also has `price_bdt_per_w`, `source`, `retrieved`.
    - **Match kWh** — sort by yield desc, add until annual AC energy ≥ target.
 7. **Inverter**: sized at DC kWp / 1.15, rounded up to standard sizes in assumptions.
 
-**Implementation (`web/src/roof/layout.ts`):** layout runs in the area's local true-north frame (chunk UTM → lon/lat → `LocalFrame`, `geo/utm.ts`), so rows face true south. Pitch suns: `layout.pitch_date` at `layout.pitch_hours`; only suns in front of the row plane (cos(A_s − A_p) > 0) need a gap. The offset search keeps the offset with the most slots (first wins a tie). A slot must be fully inside the usable polygon (centre inside, no polygon edge through its interior) **and** cover ≥ `layout.min_cells_per_m2` roof cells per m², because `usable_utm` is the exterior ring only and doesn't cut out courtyards. Match kWh adds candidates by estimated AC (DC × losses × η, no clipping), then one at a time until the exact system energy, inverter included, meets the target; if the roof can't reach it, all candidates are used and `targetMet = false`.
+**Implementation (`web/src/roof/layout.ts`):** layout runs in the area's local true-north frame (chunk UTM → lon/lat → `LocalFrame`, `geo/utm.ts`), so rows face true south. Pitch suns: `layout.pitch_date` at `layout.pitch_hours`; only suns in front of the row plane (cos(A_s − A_p) > 0) need a gap. The offset search keeps the offset with the most slots (first wins a tie). A slot must be fully inside the usable area: `usable_utm` keeps every part and every courtyard (binary_container.md), and the test (`rectInRings`: centre inside under even-odd, no ring edge through the slot's interior) holds for any set of rings. Per-candidate shading loss is `1 − POA / unshaded POA` at the layout's orientation, the same baseline as the pipeline's `shading_loss` (SHADE_ENGINE §10: the ground term is in both). Degradation (§1 table) is applied by the finance model (Day 6), not here. Match kWh adds candidates by estimated AC (DC × losses × η, no clipping), then one at a time until the exact system energy, inverter included, meets the target; if the roof can't reach it, all candidates are used and `targetMet = false`.
 
 **Edit mode** keeps the candidate grid as snap positions; tilt/azimuth are global per roof (changing them regenerates pitch and the snap grid; existing panels re-snap). Constraint violations (outside usable polygon, overlap) are refused, not allowed with a warning.
 

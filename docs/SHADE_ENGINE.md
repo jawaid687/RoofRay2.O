@@ -89,7 +89,7 @@ For a panel with tilt β, azimuth A_p, AOI from `cos θ = cos z·cos β + sin z�
   - isotropic `E_iso` → × `SVF_h` (pvlib's `E_iso = DHI(1−F1)(1+cos β)/2` already carries the tilt view factor, so this equals `DHI(1−F1)·SVF_β` with `SVF_β` from §5; do **not** multiply by `SVF_β` again)
   - circumsolar `E_cs` → × `v` per sub-sample (shaded together with beam)
   - horizon band `E_hz` → × `SVF_h`
-- **Ground reflected:** `E_g = GHI · ρ · (1 − cos β)/2`, roof albedo ρ from assumptions (default 0.25; bifacial uses rear gain factor instead).
+- **Ground reflected (front side):** `E_g = GHI · ρ · (1 − cos β)/2`, roof albedo ρ from assumptions (default 0.25). This applies to **every** panel, bifacial included: it is light reaching the front face. A bifacial panel's **rear** side is not modelled with albedo and view factors; it is the rear gain factor `bifacial.gain` on DC instead (§7).
 - **IAM:** ASHRAE `1 − b0 (1/cos θ − 1)`, b0 = 0.05, applied to beam + circumsolar.
 
 `POA = E_b·IAM + E_cs·IAM + E_iso + E_hz + E_g`
@@ -111,9 +111,9 @@ Python uses `pvlib.irradiance.perez(..., return_components=True)`; TS ports the 
 
 - Cell temp, Faiman: `T_c = T_a + POA / (U0 + U1 · ws)`, U0 = 25.0, U1 = 6.84.
 - DC: `P_dc = P_stc · (POA_eff/1000) · (1 + γ_P (T_c − 25))`.
-- Losses (assumptions.json, PVWatts-style, multiplicative): soiling (Dhaka dust, default 5 %), wiring 2 %, mismatch 2 %, connections 0.5 %, nameplate 1 %, LID 1.5 % (poly only), availability 1 %.
+- Losses (assumptions.json, PVWatts-style, multiplicative): **every `losses.*` entry**, i.e. soiling (Dhaka dust, default 5 %), wiring 2 %, mismatch 2 %, connections 0.5 %, nameplate 1 %, availability 1 %, plus LID 1.5 % (`losses.lid_poly`, only panels with `lid`). Applied in sorted key order in both implementations.
 - Inverter: η = 96.5 %, AC clip at inverter rating (DC/AC ratio default 1.15).
-- Bifacial: `P_dc × (1 + bifacial_gain)`, gain from assumptions (default 0.05 on bright concrete).
+- Bifacial: `P_dc × (1 + bifacial_gain)`, gain from assumptions (default 0.05 on bright concrete). This is the rear side only; the front side gets the same POA as a monofacial panel, ground term included (§6).
 - Degradation per panel type (year-on-year, in finance model).
 
 Hourly energy = mean over the 4 sub-samples × 1 h.
@@ -123,7 +123,7 @@ Hourly energy = mean over the 4 sub-samples × 1 h.
 - A panel covers roof cells (cell centres inside its footprint on the roof). It is reduced to `v̄[patch]` = mean of the covered cells' bits and `s̄` = mean of their uint8 SVF_h / 255.
 - Per sub-sample: `POA = S·v̄[patch] + D·s̄ + G` with S, D, G from §6 (`poa.poa_components`; the v̄ term is 0 when the patch is −1).
 - Temperature and DC are evaluated **per sub-sample** (not on the hourly mean POA): Faiman with the hour's air temperature and wind; `P_dc = P_stc · POA/1000 · (1 + γ_P (T_c − 25))`, clipped at 0 (pvlib `pvwatts_dc`).
-- System: `P_dc,sys = Σ_panels P_dc · Π(1 − loss_i) · (1 + g_bif)` (LID only for panels with `lid`, gain only for bifacial); `P_ac = min(η_inv · P_dc,sys, P_ac,rated)` per sub-sample; hourly kWh = mean of the sub-samples × 1 h; months are Asia/Dhaka local months.
+- System: `P_dc,sys = Σ_panels P_dc · Π(1 − loss_i) · (1 + g_bif)` (every `losses.*`, LID only for panels with `lid`; the rear gain only for bifacial, on top of the front-side POA, which includes the ground term like any panel); `P_ac = min(η_inv · P_dc,sys, P_ac,rated)` per sub-sample; hourly kWh = mean of the sub-samples × 1 h; months are Asia/Dhaka local months.
 - Inverter rating: smallest `inverter.standard_sizes_kw` ≥ kWp / `inverter.dc_ac_ratio`; above the largest size, as many of the largest as needed.
 - Parity (`web/src/energy/model.test.ts`, fixture `energy.json` from real demo cells: 8 cases, LID, bifacial, flat, north-facing, clipped, up to 50 % shaded): the worst annual relative error is **2e-16** (same float64 arithmetic). Check: an unshaded panel's POA equals the pipeline's `kwh_m2_yr` for its cells, and the demo TMY gives 1,478 kWh/kWp/yr at 22°/180°. Speed (node, Ryzen 7 7700): orientation terms 4 ms, 100 panels 13 ms.
 

@@ -45,6 +45,8 @@ Header JSON:
 
 `meta`: `id, height_m, height_conf, footprint_utm, usable_utm, origin_utm, cell_m, n_cells, n_patches, words_per_cell, engine_version`
 
+- `footprint_utm`, `usable_utm`: GeoJSON-style **MultiPolygon coordinates** in the area's UTM CRS (manifest `utm_epsg`), `[polygon][ring][vertex] = [x, y]`, metres rounded to cm. Ring 0 of each polygon is the exterior, further rings are holes (courtyards); rings are closed. `usable_utm` is the footprint inset by `layout.setback` with parts narrower than `layout.min_sliver_width` removed (FINANCE_MODEL §2.1), so it can have several parts; `[]` when nothing is usable.
+
 | Block            | dtype   | shape                     | Notes                                                                                              |
 | ---------------- | ------- | ------------------------- | -------------------------------------------------------------------------------------------------- |
 | `cell_ij`        | uint16  | [n_cells, 2]              | (col, row) offset from `origin_utm` (top-left of bbox), cell centre = `x0 + i + 0.5, y0 − j − 0.5` |

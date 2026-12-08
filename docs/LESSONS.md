@@ -134,3 +134,18 @@ Newest last. Keep entries short.
 
 - **What:** the energy fixture stored each panel's bits as `[cell][word]` (`ndarray.tolist()` of a 2-D array); the test did `Uint32Array.from(vis)`, which turned every row into 0 (NaN → 0), so all 8 parity cases failed by 40–80 %. The model was right; the test input was wrong.
 - **Rule:** when a fixture carries an n-D array, write its shape in the TS interface type (`number[][]`, with a comment naming the axes) and flatten it explicitly. A parity test failing by tens of percent in every case points to the input decoding before the model.
+
+### 2026-12-09 — Spec sections contradicted each other; parity hid it (found by code review)
+
+- **What:** SHADE_ENGINE §6 said bifacial panels use the rear gain "instead" of the ground term, while the new §7 definition, the Python reference and the TS port all added the ground term **and** the gain. Python ↔ TS parity was 2e-16 because both sides shared the reading. Resolved by making the spec explicit (front side: ground term for every panel; rear side: gain factor only).
+- **Rule:** parity proves the two implementations agree, not that they match the spec. When writing an "exact definition", re-read every earlier section that mentions the same quantity and make them agree in the same commit.
+
+### 2026-12-09 — Export kept only the largest part of a polygon (found by code review)
+
+- **What:** `_ring` exported the exterior of the largest part, so multi-part usable areas (split by the sliver rule) lost parts, and courtyards vanished. A workaround rule (`min_cells_per_m2`) was added in the browser instead of fixing the export.
+- **Rule:** export geometry losslessly (MultiPolygon with holes); fix data loss at the source rather than adding compensating heuristics downstream.
+
+### 2026-12-09 — Assumption added and documented but never read (found by code review)
+
+- **What:** `layout.pitch_date` / `layout.pitch_hours` were added and FINANCE_MODEL said the pitch suns came from them, but the code took suns from callers and tests passed hand-made ones, so the reported pitch (3.25 m) wasn't the spec's (3.36 m).
+- **Rule:** every new assumption key gets a reader and a test that goes through that reader in the same commit (`grep` the key in code before committing).

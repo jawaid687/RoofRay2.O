@@ -10,7 +10,8 @@ Per hour h, sub-sample k (dt = 1/n_sub h), with S, D, G from `poa.poa_components
     T_c      = T_air[h] + POA / (U0 + U1 · wind[h])                        Faiman
     P_dc,p   = P_stc · POA/1000 · (1 + γ_P (T_c − 25)), ≥ 0                PVWatts DC
 System:
-    P_dc     = Σ_p P_dc,p · L · (1 + g_bif)       L = Π (1 − loss_i), LID only for `lid` panels
+    P_dc     = Σ_p P_dc,p · L · (1 + g_bif)       L = Π (1 − loss_i) over every `losses.*`, LID only for `lid` panels;
+                                                 g_bif = rear-side gain (bifacial only; G above is the front side)
     P_ac     = min(η_inv · P_dc, P_ac,rated)
     E_h      = mean_k P_ac · 1 h;  months are Asia/Dhaka local months of the hour start.
 """
@@ -23,13 +24,13 @@ import numpy as np
 import pandas as pd
 import pvlib
 
-from roofray.config import A
+from roofray.config import A, assumptions
 from roofray.irradiance.poa import poa_components
 from roofray.shade.sweep import unpack_bits
 
 LOCAL_TZ = "Asia/Dhaka"
-LOSS_KEYS = ("losses.soiling", "losses.wiring", "losses.mismatch", "losses.connections", "losses.nameplate",
-             "losses.availability")
+LOSS_PREFIX = "losses."  # every `losses.*` assumption is a multiplicative DC loss (SHADE_ENGINE §7) …
+LID_KEY = "losses.lid_poly"  # … except LID, which applies only to panels with `lid`
 
 
 @dataclass
@@ -50,9 +51,10 @@ class SunInputs:
         """From `sun.bin` blocks; hours are consecutive from `time_start_utc` (asserted by the export test)."""
         n_h = blocks["ghi"].shape[0]
         hours = pd.Timestamp(time_start_utc).tz_convert("UTC") + pd.to_timedelta(np.arange(n_h), unit="h")
-        f = lambda k: np.asarray(blocks[k], np.float64)  # noqa: E731
-        return cls(f("zenith"), f("azimuth"), np.asarray(blocks["patch"]), f("ghi"), f("dni"), f("dhi"),
-                   f("dni_extra"), f("temp"), f("wind"), (hours.tz_convert(LOCAL_TZ).month - 1).to_numpy())
+        as_f64 = lambda k: np.asarray(blocks[k], np.float64)  # noqa: E731
+        return cls(as_f64("zenith"), as_f64("azimuth"), np.asarray(blocks["patch"]), as_f64("ghi"), as_f64("dni"),
+                   as_f64("dhi"), as_f64("dni_extra"), as_f64("temp"), as_f64("wind"),
+                   (hours.tz_convert(LOCAL_TZ).month - 1).to_numpy())
 
 
 @dataclass
@@ -68,11 +70,16 @@ class PanelSpec:
                    bool(entry["lid"]))
 
 
+def loss_keys(lid: bool) -> list[str]:
+    return sorted(k for k in assumptions() if k.startswith(LOSS_PREFIX) and (lid or k != LID_KEY))
+
+
 def loss_factor(spec: PanelSpec) -> float:
-    f = 1.0
-    for k in LOSS_KEYS + (("losses.lid_poly",) if spec.lid else ()):
-        f *= 1.0 - float(A(k))
-    return f * (1.0 + (float(A("bifacial.gain")) if spec.bifacial else 0.0))
+    """Π(1 − loss) × (1 + bifacial rear gain): the rear side is modelled by the gain factor (SHADE_ENGINE §6)."""
+    factor = 1.0
+    for k in loss_keys(spec.lid):
+        factor *= 1.0 - float(A(k))
+    return factor * (1.0 + (float(A("bifacial.gain")) if spec.bifacial else 0.0))
 
 
 def panel_cells(vis: np.ndarray, svf_u8: np.ndarray, n_patches: int) -> tuple[np.ndarray, float]:
@@ -96,7 +103,6 @@ def system_energy(sun: SunInputs, tilt: float, panel_az: float, panels: list[tup
     S, D, G = poa_components(sun.zenith, sun.azimuth, up, sun.ghi, sun.dni, sun.dhi, sun.dni_extra, tilt,
                              panel_az, float(A("albedo.roof")), float(A("iam.ashrae_b0")))
     n_h, n_sub = S.shape
-    u = float(A("temp.faiman_u0")) + float(A("temp.faiman_u1")) * sun.wind[:, None]
     pidx = np.where(up, sun.patch, 0).astype(np.int64)
     p_dc = np.zeros((n_h, n_sub))
     panel_dc = np.zeros(len(panels))
@@ -105,7 +111,6 @@ def system_energy(sun: SunInputs, tilt: float, panel_az: float, panels: list[tup
         poa = np.where(up, S * vbar[pidx], 0.0) + D * svf + G[:, None]
         tc = pvlib.temperature.faiman(poa, sun.temp[:, None], sun.wind[:, None],
                                       float(A("temp.faiman_u0")), float(A("temp.faiman_u1")))
-        assert np.allclose(tc, sun.temp[:, None] + poa / u)
         dc = pvlib.pvsystem.pvwatts_dc(poa, tc, spec.p_stc_w, spec.gamma_p_pct_per_c / 100.0)
         p_dc += dc
         panel_dc[i] = dc.sum() / n_sub / 1000.0

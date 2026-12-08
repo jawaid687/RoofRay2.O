@@ -15,3 +15,10 @@ export function A<T = number>(key: string): T {
     throw new Error(`assumption '${key}' is not set yet (${e.source ?? ""})`);
   return e.value as T;
 }
+
+/** Keys starting with `prefix`, sorted (e.g. every `losses.*` entry; the same order as the pipeline). */
+export function keysWithPrefix(prefix: string): string[] {
+  return Object.keys(table)
+    .filter((k) => k.startsWith(prefix))
+    .sort();
+}

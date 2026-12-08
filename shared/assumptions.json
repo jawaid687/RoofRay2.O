@@ -29,7 +29,6 @@
   "layout.pitch_date": {"value": "12-21", "unit": "MM-DD", "source": "docs/FINANCE_MODEL.md §2.3 (no inter-row shading on the winter solstice)", "retrieved": "2026-12-09"},
   "layout.pitch_hours": {"value": [9, 15], "unit": "h (Asia/Dhaka)", "source": "docs/FINANCE_MODEL.md §2.3 (window 09:00–15:00 local; worst end sets the gap)", "retrieved": "2026-12-09"},
   "layout.offset_steps": {"value": 4, "unit": "count per axis", "source": "docs/FINANCE_MODEL.md §2.4 (4 × 4 sub-grid of origin offsets)", "retrieved": "2026-12-09"},
-  "layout.min_cells_per_m2": {"value": 0.5, "unit": "roof cells/m² of panel footprint", "source": "RoofRay rule: a candidate must sit on roof cells (rejects panels over courtyards, which usable_utm does not cut out); a fully supported 1.13 × 2.1 m footprint covers ≥ 2 cell centres on the 1 m grid", "retrieved": "2026-12-09"},
 
   "albedo.roof": {"value": 0.25, "unit": "fraction", "source": "docs/SHADE_ENGINE.md §6 (concrete roof, typical)", "retrieved": "2026-12-07"},
   "iam.ashrae_b0": {"value": 0.05, "unit": "-", "source": "ASHRAE IAM, pvlib.iam.ashrae default", "retrieved": "2026-12-07"},
