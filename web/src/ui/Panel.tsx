@@ -5,6 +5,7 @@ import { SPEEDS, useStore, type Layers } from "../state/store";
 import { DAY_STEP_MIN, daysInYear } from "../shade/simulator";
 import { dayOfYear, monthDay } from "../shade/solarPosition";
 import { cssGradient, type ColormapName } from "./colormap";
+import { RoofPanel } from "./RoofPanel";
 import { SunDial } from "./SunDial";
 
 const PANEL_WIDTH_PX = 330;
@@ -122,6 +123,8 @@ export function Panel({ sim }: { sim: ShadowController }) {
           </div>
         )}
       </section>
+
+      <RoofPanel />
 
       <section>
         <h2>Layers</h2>

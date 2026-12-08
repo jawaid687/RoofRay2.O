@@ -1,10 +1,15 @@
 import { MapView } from "./map/MapView";
-import { useAreaData, useShadowController } from "./state/effects";
+import {
+  useAreaData,
+  useRoofController,
+  useShadowController,
+} from "./state/effects";
 import { Panel } from "./ui/Panel";
 
 export function App() {
   useAreaData();
   const sim = useShadowController();
+  useRoofController();
   return (
     <div className="app">
       <MapView />

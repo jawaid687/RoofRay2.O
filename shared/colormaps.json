@@ -20,5 +20,15 @@
       [0.75, "#a59c74"],
       [1.0, "#fee838"]
     ]
+  },
+  "shading_loss": {
+    "description": "per-panel shading loss: green (unshaded) -> yellow (the Best ROI limit, at mid-ramp) -> red (heavily shaded). Domain [0, 2 x layout.max_shading_loss_best_roi].",
+    "stops": [
+      [0.0, "#1a9850"],
+      [0.25, "#91cf60"],
+      [0.5, "#fee08b"],
+      [0.75, "#fc8d59"],
+      [1.0, "#d73027"]
+    ]
   }
 }

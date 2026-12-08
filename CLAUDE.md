@@ -79,6 +79,7 @@ uv sync --extra ee                                   # Earth Engine deps are an 
 - **Assumptions:** read every constant through `config.A("key")`; it raises if the key is missing or its value is still `null` (unsourced `TO_VERIFY` entries), so code that needs an unset value fails loudly instead of using a guess.
 - **Shade engine:** `shade/sweep.py` holds the numba kernels (line sweep, bit packing, horizon/SVF); `shade/engine.py` orchestrates them and owns backend selection (`get_backend()`, CPU only today). Sun positions are binned into sky patches (`solar/sun.py`) and the engine sweeps per patch, not per timestep.
 - **Irradiance:** `irradiance/poa.py` folds the TMY + Perez into per-(patch, month) weights once per area; per-cell energy is `bits @ W` (BLAS) + SVF·sky + ground. Exact model: `SHADE_ENGINE.md §6` (the TS port must match it).
+- **Energy (reference for the browser):** `irradiance/energy.py` `system_energy` (POA per sub-sample → Faiman → PVWatts DC → `losses.*` → inverter) is what `web/src/energy/model.ts` must match (parity fixture `energy.json`, from `roofray.web_fixtures`, which needs `just pipeline demo` first).
 - **Height input:** `height/tile.py` defines the `HeightSource` protocol (`LOD1Prisms` today) and the COG + meta.json tile format. Future DSM/ML sources plug in here, and the engine never sees polygons.
 
 ## Hardware (checked 2026-12-09; the machine changed since 2026-12-07)

@@ -3,7 +3,9 @@
  * shadow frame / sun-hours image. Side effects (fetching, the worker) live in hooks that write here.
  */
 import { create } from "zustand";
+import { A } from "../data/assumptions";
 import type { AreaEntry, Buildings, Manifest } from "../data/source";
+import type { RoofParams, RoofResult } from "../roof/analysis";
 import type { HoursImage, ShadowFrame } from "../shade/shadowEngine";
 import { DAY_STEP_MIN, type SimMode } from "../shade/simulator";
 import { dhakaParts } from "../shade/solarPosition";
@@ -46,6 +48,11 @@ export interface State {
   hoursFor: { mode: SimMode; minute: number } | null;
   progress: [number, number] | null; // [frames played, frames in schedule]
 
+  selected: string | null; // building id (in-area only: it has a chunk)
+  roofParams: RoofParams;
+  roof: RoofResult | null; // the latest analysis of `selected` (may lag `roofParams` while busy)
+  roofBusy: boolean;
+
   set: (p: Partial<State>) => void;
   toggleLayer: (k: keyof Layers) => void;
 }
@@ -81,6 +88,17 @@ export const useStore = create<State>((set) => ({
   hours: null,
   hoursFor: null,
   progress: null,
+
+  selected: null,
+  roofParams: {
+    tilt: A("panel.default_tilt"),
+    azimuth: A("panel.default_azimuth"),
+    preset: "roi",
+    targetKwh: null,
+    panelId: "auto",
+  },
+  roof: null,
+  roofBusy: false,
 
   set: (p) => set(p),
   toggleLayer: (k) =>

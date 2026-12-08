@@ -6,6 +6,7 @@ import { dataSource } from "../data/instance";
 import type { Manifest } from "../data/source";
 import type { Sun } from "../shade/geometry";
 import { createShadowClient, type ShadowClient } from "../shade/protocol";
+import { createRoofClient, type RoofClient } from "../roof/protocol";
 import {
   daySchedule,
   Player,
@@ -46,6 +47,8 @@ export function useAreaData(): void {
     set({
       manifest: null,
       buildings: null,
+      selected: null,
+      roof: null,
       frame: null,
       hours: null,
       progress: null,
@@ -226,4 +229,79 @@ export function useShadowController(): ShadowController {
       set({ playing: false });
     },
   };
+}
+
+/**
+ * Owns the roof worker. Whenever the area, the selected building or the roof parameters change, analyses the
+ * latest request (coalesced: while one is computed only the newest pending one is kept), and drops a result
+ * whose area or building is no longer selected (LESSONS: re-validate after await).
+ */
+export function useRoofController(): void {
+  const ref = useRef<RoofClient | null>(null);
+  const set = useStore((s) => s.set);
+  const manifest = useStore((s) => s.manifest);
+  const selected = useStore((s) => s.selected);
+  const params = useStore((s) => s.roofParams);
+
+  useEffect(() => {
+    ref.current = createRoofClient();
+    return () => {
+      ref.current?.terminate();
+      ref.current = null;
+    };
+  }, []);
+
+  // warm the area's sun table so the first click is fast
+  useEffect(() => {
+    if (manifest)
+      ref.current
+        ?.init(manifest.area)
+        .catch((e) => set({ error: `roof: ${errText(e)}` }));
+  }, [manifest, set]);
+
+  const pending = useRef<{
+    area: string;
+    building: string;
+    params: typeof params;
+  } | null>(null);
+  const inflight = useRef(false);
+  useEffect(() => {
+    const client = ref.current;
+    if (!client || !manifest || !selected) {
+      set({ roof: null, roofBusy: false });
+      return;
+    }
+    pending.current = { area: manifest.area, building: selected, params };
+    if (inflight.current) return;
+    inflight.current = true;
+    set({ roofBusy: true });
+    (async () => {
+      try {
+        while (pending.current) {
+          const req = pending.current;
+          pending.current = null;
+          try {
+            const roof = await client.analyze(
+              req.area,
+              req.building,
+              req.params
+            );
+            const now = useStore.getState();
+            if (
+              now.manifest?.area === req.area &&
+              now.selected === req.building
+            )
+              set({ roof, error: null });
+          } catch (e) {
+            const now = useStore.getState();
+            if (now.selected === req.building)
+              set({ error: `roof ${req.building}: ${errText(e)}` });
+          }
+        }
+      } finally {
+        inflight.current = false;
+        set({ roofBusy: false });
+      }
+    })();
+  }, [manifest, selected, params, set]);
 }

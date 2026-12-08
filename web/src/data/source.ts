@@ -20,6 +20,7 @@ export interface Manifest {
   bbox_wgs84: BBox;
   centroid_latlon: [number, number]; // [lat, lon]: also the local ENU origin of the shadow math
   tiles: string[];
+  utm_epsg: number; // CRS of chunk coordinates (EPSG:326zz)
   n_buildings: number;
   n_in_area: number;
   legend: { kwh_m2_yr: [number, number]; ground_sun_hours: [number, number] };

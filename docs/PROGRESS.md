@@ -326,3 +326,41 @@ Unchanged: Earth Engine auth (user action), tippecanoe/GDAL (sudo, not blocking)
 ### Open / blocked
 
 Unchanged from checkpoint 6.
+
+## Checkpoint 8 — 2026-12-09 (Day 5 done: roof analysis + layout + catalogue in the app, browser-checked)
+
+### Done
+
+- **Review fixes for checkpoint 7** (commit `e02bb71`): see Checkpoint 7 "Code-review fixes" above.
+- **`worker/rpc.ts`:** generic `RpcClient` (request ids, `error` replies reject, worker failure/terminate rejects every pending and later call) + `serve()` for the worker side. `ShadowClient` and `shadow.worker.ts` now use it (protocol tests unchanged and green).
+- **`roof/analysis.ts` `RoofAnalyzer`:** per area (sun.bin, centroid, `utm_epsg`, catalogue). `analyze(chunk, params)` → cells (lon/lat corners + kWh + loss), usable rings, stats, pitch, one `PanelOption` per panel type for the preset, and the shown type's candidate panels (chosen flag, shading loss). Caches orientations per (tilt, az) and candidate sets per (building, tilt, az, type). `panelId: "auto"` = top of `rankOptions` (annual kWh; Match: target met, then smallest kWp; types with no panel last).
+- **`roof/roof.worker.ts` + `roof/protocol.ts` (`RoofClient`):** fetches manifest + sun.bin once per area and chunks (FIFO cache of 16), transfers the cell arrays.
+- **State:** `selected`, `roofParams` (tilt/azimuth from assumptions, preset `roi`, `panelId` `auto`, target null), `roof`, `roofBusy`; `useRoofController` coalesces requests (latest wins) and drops results whose area/building is no longer selected. An area switch clears the selection.
+- **Map:** click an in-area building to select it (blue outline); roof cell heatmap at roof height (3D) on the manifest ramp; usable outline; panels coloured by shading loss (`shading_loss` ramp in `shared/colormaps.json`, domain [0, 2 × Best ROI limit]); unchosen candidates faint; panel tooltip.
+- **UI `ui/RoofPanel.tsx`:** roof stats (height, roof/usable area, yield, shading loss, max panels, pitch), tilt 0–40° and azimuth 90–270° sliders, preset buttons + target kWh (typing a target switches to Match), panel type select (with each type's kWh) + "Next best →", result (kWh/yr, panels, kWp, inverter, specific yield, panel shading loss, unmet target warning), monthly bars, loss legend.
+- **Browser scenario** `web/scripts/steps-roof.json` (`node web/scripts/browser-check.mjs "http://localhost:5199/?area=demo" <out> web/scripts/steps-roof.json` with the dev server on 5199).
+
+### Measured / verified (headless Chrome, demo area)
+
+| Check                                | Result                                                                                     |
+| ------------------------------------ | ------------------------------------------------------------------------------------------ |
+| Roof 98cd… (389 m², 6.8 % loss), ROI | auto → Bifacial TOPCon, 66 panels, 38.3 kWp, 56,034 kWh/yr, 1,464 kWh/kWp; analysis 113 ms |
+| All types (max)                      | poly 90 / PERC 65 / TOPCon 66 / bifacial 66 panels; 40.5 / 48.9 / 53.4 / 56.0 MWh          |
+| Match 6,000 kWh                      | bifacial 7 panels 4.06 kWp 6,095 kWh (met); Next best → PERC 8 panels 6,163 kWh            |
+| Tilt 10°                             | pitch 3.36 → 2.82 m, max panels 107 / 77 / 77 / 77                                         |
+| Roof 5f1f… (50 % loss), Best ROI     | 0 panels for every type → "no panel fits below the shading-loss limit"                     |
+| Cached preset change (node)          | 38 ms (all 4 types)                                                                        |
+| pytest / vitest / tsc / `vite build` | 78 / **101 passed**, 2 skipped / clean / OK (both workers bundled; main JS 2.3 MB)         |
+| Console                              | no errors (only the known luma.gl uniform-block debug lines and a favicon 404)             |
+
+### Not done yet (resume here — Day 6)
+
+1. **Finance engine + dashboard** (FINANCE_MODEL §3–8): first source the `TO_VERIFY` values (tariff slabs, net metering, costs, panel prices, discount rate, emission factor, load profile, FX). Then "next best" ranks by IRR (`rankOptions`).
+2. kWh input (annual or 12 monthly) — today only the annual Match target exists; the monthly chart exists (CSS bars).
+3. **Edit mode** (snap to candidate slots, add/delete/drag, per-panel loss colour, live recompute, undo/redo, reset). The analyzer's candidate sets are the snap grid; it needs an "evaluate these slot indices" request.
+4. Degradation per panel type (finance model).
+5. Carried over: panel scroll at ≤ 820 px (the roof card makes the panel longer; consider collapsing the simulator while a roof is open), 2.3 MB bundle, 1,964 → 1,965 patches, Python `layout_ref` still empty (layout is TS-only, tested in vitest).
+
+### Open / blocked
+
+Unchanged: Earth Engine auth, tippecanoe/GDAL, area bboxes, `fuse.default_floors`, PVGIS DNI review, CUDA. New for Day 6: every finance input in `assumptions.json` is still `null` (TO_VERIFY), so the finance code will fail loudly until they are sourced.

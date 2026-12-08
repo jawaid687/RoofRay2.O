@@ -62,10 +62,10 @@ Each day ends with something demoable. Acceptance criteria in brackets.
 
 ### Day 5 — Roof + layout
 
-- [ ] Building select → load chunk → roof cell heatmap, usable area, shading loss, max panels
-- [ ] TS energy model (Perez, IAM, Faiman, losses) **[parity with Python < 0.5 %]**
-- [ ] Layout engine: setback polygon, row pitch, grid offset search, presets (Max / Best ROI / Match kWh)
-- [ ] Panel catalogue switcher + "next best"
+- [x] Building select → load chunk → roof cell heatmap, usable area, shading loss, max panels
+- [x] TS energy model (Perez, IAM, Faiman, losses) **[parity with Python < 0.5 %]** (measured 2e-16)
+- [x] Layout engine: setback polygon, row pitch, grid offset search, presets (Max / Best ROI / Match kWh)
+- [x] Panel catalogue switcher + "next best" (ranked by annual kWh until IRR exists, Day 6)
 
 ### Day 6 — Finance + edit mode
 

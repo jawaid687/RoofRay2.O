@@ -1,0 +1,45 @@
+[
+  { "wait": 6000 },
+  {
+    "eval": "(() => { const s = __roofray.getState(); s.set({ selected: '98cd751f972bdf97', view: '2d', doy: 80, minute: 9*60, year: 2026 }); const f = s.buildings.features.find(f => f.properties.id === '98cd751f972bdf97'); const c = f.geometry.coordinates[0]; const lon = c.reduce((a, p) => a + p[0], 0) / c.length, lat = c.reduce((a, p) => a + p[1], 0) / c.length; __roofrayMap.jumpTo({ center: [lon - 0.0002, lat], zoom: 19.3, pitch: 0 }); return [s.manifest.area, lon, lat]; })()"
+  },
+  { "wait": 5000 },
+  {
+    "eval": "(() => { const s = __roofray.getState(); const r = s.roof; return r && { id: r.id, panelId: r.panelId, preset: r.params.preset, ms: Math.round(r.ms), pitch: r.pitch, stats: r.stats, panels: r.panels.length, chosen: r.panels.filter(p => p.chosen).length, options: r.options.map(o => [o.panelId, o.nPanels, Math.round(o.annualAcKwh)]), busy: s.roofBusy, err: s.error }; })()"
+  },
+  { "shot": "roof-2d" },
+  {
+    "eval": "(() => { const s = __roofray.getState(); s.set({ view: '3d' }); __roofrayMap.jumpTo({ pitch: 55, bearing: 20 }); return 1; })()"
+  },
+  { "wait": 3500 },
+  { "shot": "roof-3d" },
+  {
+    "eval": "(() => { const s = __roofray.getState(); s.set({ roofParams: { ...s.roofParams, preset: 'match', targetKwh: 6000 } }); return 1; })()"
+  },
+  { "wait": 2500 },
+  {
+    "eval": "(() => { const r = __roofray.getState().roof; const o = r.options.find(o => o.panelId === r.panelId); return { preset: r.params.preset, panelId: r.panelId, n: o.nPanels, kwp: o.kwp, kwh: Math.round(o.annualAcKwh), met: o.targetMet, chosen: r.panels.filter(p => p.chosen).length }; })()"
+  },
+  {
+    "eval": "(() => { const b = [...document.querySelectorAll('.roof button')].find(b => b.textContent.includes('Next best')); b.click(); return __roofray.getState().roofParams.panelId; })()"
+  },
+  { "wait": 2500 },
+  {
+    "eval": "(() => { const r = __roofray.getState().roof; const o = r.options.find(o => o.panelId === r.panelId); return { panelId: r.panelId, n: o.nPanels, kwh: Math.round(o.annualAcKwh), text: document.querySelector('.roof .result')?.innerText.slice(0, 200) }; })()"
+  },
+  { "shot": "roof-3d-match" },
+  {
+    "eval": "(() => { const s = __roofray.getState(); s.set({ roofParams: { ...s.roofParams, tilt: 10 } }); return 1; })()"
+  },
+  { "wait": 2500 },
+  {
+    "eval": "(() => { const r = __roofray.getState().roof; return { tilt: r.params.tilt, pitch: r.pitch, max: r.options.map(o => o.nCandidates) }; })()"
+  },
+  {
+    "eval": "(() => { const s = __roofray.getState(); s.set({ selected: '5f1faeba4dd13a9c', roofParams: { ...s.roofParams, tilt: 22, preset: 'roi', panelId: 'auto' } }); return 1; })()"
+  },
+  { "wait": 3000 },
+  {
+    "eval": "(() => { const s = __roofray.getState(); const r = s.roof; return r && { id: r.id, loss: r.stats.shadingLossMean, roi: r.options.map(o => [o.panelId, o.nCandidates, o.nPanels]), err: s.error }; })()"
+  }
+]

@@ -4,7 +4,12 @@
  * no renderer lighting or shadow maps are used.
  */
 import { MapboxOverlay } from "@deck.gl/mapbox";
-import { BitmapLayer, GeoJsonLayer, SolidPolygonLayer } from "@deck.gl/layers";
+import {
+  BitmapLayer,
+  GeoJsonLayer,
+  PathLayer,
+  SolidPolygonLayer,
+} from "@deck.gl/layers";
 import type { Layer, PickingInfo } from "@deck.gl/core";
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -13,7 +18,9 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { BBox, BuildingFeature, Manifest } from "../data/source";
+import { A } from "../data/assumptions";
 import { dataSource } from "../data/instance";
+import type { PanelShape, RoofResult } from "../roof/analysis";
 import { useStore } from "../state/store";
 import { PANEL_OFFSET_PX } from "../ui/Panel";
 import { colorAt, type ColormapName } from "../ui/colormap";
@@ -50,6 +57,29 @@ const OUT_OF_AREA_RGBA: [number, number, number, number] = [150, 150, 150, 200];
 const FLAT = { depthWriteEnabled: false } as const;
 const ROOF_SHADOW_LIFT_M = 0.05;
 const ROOF_SHADOW_DEPTH_OFFSET = 5000; // extra deck polygon offset: pulls roof shadows in front of the roof top they lie on
+const ROOF_CELLS_LIFT_M = 0.03; // selected roof: cell heatmap just above the roof top
+const PANEL_LIFT_M = 0.3; // panels drawn flat at about rack height (the tilt is not drawn)
+const UNCHOSEN_RGBA: [number, number, number, number] = [255, 255, 255, 40];
+const SELECTED_RGBA: [number, number, number, number] = [80, 200, 255, 255];
+/** Panel colour domain: [0, 2 × Best ROI limit], so the limit sits at mid-ramp (colormaps.json shading_loss). */
+const LOSS_HI = 2 * A("layout.max_shading_loss_best_roi");
+
+interface CellDatum {
+  polygon: number[][];
+  kwh: number;
+}
+
+function roofCells(r: RoofResult, z: number): CellDatum[] {
+  const { corners, kwh } = r.cells;
+  const out: CellDatum[] = [];
+  for (let k = 0; k < kwh.length; k++) {
+    const poly: number[][] = [];
+    for (let q = 0; q < 4; q++)
+      poly.push([corners[k * 8 + q * 2], corners[k * 8 + q * 2 + 1], z]);
+    out.push({ polygon: poly, kwh: kwh[k] });
+  }
+  return out;
+}
 
 /** Computed shadow polygons (lon/lat rings, optional z) as a translucent fill. */
 function shadowLayer(
@@ -104,6 +134,11 @@ function useTileImages(m: Manifest | null): TileImages | null {
 }
 
 function buildingTooltip(info: PickingInfo): string | null {
+  if (info.layer?.id === "roof-panels") {
+    const p = info.object as PanelShape | undefined;
+    if (!p) return null;
+    return `Panel shading loss ${(p.shadingLoss * 100).toFixed(1)} %${p.chosen ? "" : " (not in this layout)"}`;
+  }
   const f = info.object as BuildingFeature | undefined;
   if (!f?.properties) return null;
   const p = f.properties;
@@ -134,6 +169,8 @@ export function MapView() {
   const layers = useStore((s) => s.layers);
   const frame = useStore((s) => s.frame);
   const hours = useStore((s) => s.hours);
+  const selected = useStore((s) => s.selected);
+  const roof = useStore((s) => s.roof);
   const tiles = useTileImages(manifest);
 
   useEffect(() => {
@@ -264,7 +301,10 @@ export function MapView() {
           highlightColor: [255, 255, 255, 90],
           lineWidthUnits: "pixels",
           getLineWidth: 1,
-          getLineColor: [255, 255, 255, 140],
+          getLineColor: (f) =>
+            (f.properties as BuildingFeature["properties"]).id === selected
+              ? SELECTED_RGBA
+              : [255, 255, 255, 140],
           getElevation: (f) =>
             (f.properties as BuildingFeature["properties"]).height_m,
           getFillColor: (f) => {
@@ -281,7 +321,48 @@ export function MapView() {
             shininess: 8,
             specularColor: [40, 40, 40],
           },
-          updateTriggers: { getFillColor: [lo, hi, ramp, is3d] },
+          updateTriggers: {
+            getFillColor: [lo, hi, ramp, is3d],
+            getLineColor: [selected],
+          },
+          onClick: (info) => {
+            const p = (info.object as BuildingFeature | undefined)?.properties;
+            // only in-area buildings have a chunk; clicking anything else clears the selection
+            useStore.getState().set({ selected: p?.in_area ? p.id : null });
+          },
+        })
+      );
+    }
+    const shownRoof = roof && roof.id === selected ? roof : null;
+    if (shownRoof) {
+      const z = is3d ? shownRoof.heightM + ROOF_CELLS_LIFT_M : 0;
+      const [lo, hi] = manifest.legend.kwh_m2_yr;
+      const ramp = manifest.colormaps.heatmap as ColormapName;
+      out.push(
+        new SolidPolygonLayer<CellDatum>({
+          id: "roof-cells",
+          data: roofCells(shownRoof, z),
+          getPolygon: (d) => d.polygon as [number, number, number][],
+          getFillColor: (d) => colorAt(ramp, d.kwh, lo, hi),
+          parameters: FLAT,
+          getPolygonOffset: ({ layerIndex }) => [
+            0,
+            -layerIndex * 100 - ROOF_SHADOW_DEPTH_OFFSET,
+          ],
+        }),
+        new PathLayer<[number, number][]>({
+          id: "roof-usable",
+          data: shownRoof.usable,
+          getPath: (r) =>
+            [...r, r[0]].map(([x, y]) => [x, y, z]) as [
+              number,
+              number,
+              number,
+            ][],
+          getColor: [255, 255, 255, 230],
+          getWidth: 2,
+          widthUnits: "pixels",
+          parameters: FLAT,
         })
       );
     }
@@ -303,8 +384,40 @@ export function MapView() {
         ])
       );
     }
+    if (shownRoof) {
+      const z = is3d ? shownRoof.heightM + PANEL_LIFT_M : 0;
+      out.push(
+        new SolidPolygonLayer<PanelShape>({
+          id: "roof-panels",
+          data: shownRoof.panels,
+          getPolygon: (p) =>
+            p.ring.map(([x, y]) => [x, y, z]) as [number, number, number][],
+          getFillColor: (p) =>
+            p.chosen
+              ? colorAt("shading_loss", p.shadingLoss, 0, LOSS_HI)
+              : UNCHOSEN_RGBA,
+          pickable: true,
+          parameters: FLAT,
+          getPolygonOffset: ({ layerIndex }) => [
+            0,
+            -layerIndex * 100 - ROOF_SHADOW_DEPTH_OFFSET,
+          ],
+        })
+      );
+    }
     return out;
-  }, [manifest, buildings, tiles, view, layers, frame, hours, hoursImage]);
+  }, [
+    manifest,
+    buildings,
+    tiles,
+    view,
+    layers,
+    frame,
+    hours,
+    hoursImage,
+    selected,
+    roof,
+  ]);
 
   useEffect(() => {
     if (loaded) overlayRef.current?.setProps({ layers: deckLayers });
