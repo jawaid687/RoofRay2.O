@@ -152,3 +152,43 @@ The checkpoint to resume from. **Next session: read this file first, then contin
 1. **Earth Engine auth (user action)**: `cd pipeline && uv run earthengine authenticate`, then `EE_PROJECT=<project>` in `.env`. Real areas are still unrun; use `demo` meanwhile. **Re-run any real area after auth**: ENGINE_VERSION is 0.3.1, so caches invalidate automatically.
 2. tippecanoe / GDAL CLI still missing (sudo). Not blocking: the web reads GeoJSON + PNGs.
 3. Area bboxes still to refine; `fuse.default_floors` still `TO_VERIFY`; PVGIS DNI (ERA5) review.
+
+## Checkpoint 4 — 2026-12-09 (Day 4, continued: new machine, Clipper2 shadows, data source, shadow worker + sun-hours)
+
+### New machine
+
+- Hardware changed (CLAUDE.md "Hardware" updated): Ryzen 7 7700, **RTX 4070 SUPER** (no CUDA toolkit yet), 170 GB free.
+- Reinstalled user-local: uv 0.13.13, just 1.59, pnpm 10.34.9 → `just setup`. `data/` did not travel: `just pipeline demo` rebuilt it in **28 s** (shade 5.0 s here vs 7–12 s before). It reported **1,965 patches** (1,964 on the old machine); not investigated yet.
+- Baseline before any change: pytest 71, vitest 23, `tsc` clean.
+
+### Done
+
+- **Shadow booleans moved from `polygon-clipping` to Clipper2 (`clipper2-ts` 3.0.0)** on an integer 1 mm grid (`geometry.ts` `GRID_PER_M`). `polygon-clipping` **threw** on the demo city at alt 25°/az 135°; dependency removed. Swept parts get positive orientation, so one NonZero pass is the union (convex and concave alike). Ground = `(box ∩ ⋃ parts) − footprints`; `rectClip` is **not** used (it lost area on unions with holes). Spec: SHADE_ENGINE §8 (precision + budget); ARCHITECTURE libs line.
+- **Benchmark (Day 4 item 1)**, demo city 2,177 prisms / 612 roofs, node: ground over the area bbox **12–48 ms**, all roofs **4–89 ms**; worst at α = 8°. Under the 150 ms budget: no spatial bucketing needed. At alt 60° the areas equal the old `polygon-clipping` ones (port parity). Opt-in: `BENCH=1 pnpm test` (`src/shade/scene.bench.test.ts`).
+- **`web/src/data/source.ts`** (item 2): typed `Manifest` / `Buildings` / `AreaEntry`, `DataSource` interface, `StaticDataSource(VITE_DATA_BASE ?? "/data", fetch?)` (manifest cached, failures not cached, URL-encoded ids, `tileImageUrl`). Tested with a stub fetch and against the real demo export.
+- **Shadow worker (item 3):**
+  - `shade/sunHours.ts`: `Grid` (true-north ENU, 1 m, row 0 = north) + even-odd scanline `fillRings` (cell centres, half-open edges) + `SunHours` accumulator and 1024-step LUT colouriser.
+  - `shade/shadowEngine.ts` (pure): prisms in a `LocalFrame` at the centroid, ground + roof shadows per frame, LRU cache keyed on the sun rounded to 0.001°, lon/lat output (roof shadows carry z = roof height), `shadows(sun, weight)` adds to sun-hours, `hoursImage(ramp)` with exact lon/lat bounds.
+  - `shade/shadow.worker.ts` (thin shim) + `shade/protocol.ts` (`ShadowClient` promise wrapper, `createShadowClient()`; one request at a time = back-pressure).
+  - Demo 21 Mar at 5-min steps: **145 frames in 3.3 s** (23 ms avg, worst 86 ms); sun up **12.08 h** (equinox ✓); sun-hours p10/p50/p90 = 2.9 / 8.7 / 10.8 h.
+- LESSONS.md: 4 new entries (toy-test library choice, rectClip + partition invariant, precision before tolerances, round-trip epsilon).
+
+### Measured / verified
+
+| Check                                               | Result                                            |
+| --------------------------------------------------- | ------------------------------------------------- |
+| Random dense city (600 rotated prisms), 3 suns      | no throw; quadrants sum to whole within 1e-6      |
+| Tower/house analytic areas after lon/lat round trip | 200 m² ground, 200 m² roof ✅                     |
+| Sun-hours shaded cell count (analytic case)         | exactly 400 ✅                                    |
+| pytest / vitest / tsc                               | **71** / **36 passed, 1 skipped (bench)** / clean |
+
+### Not done yet (resume here)
+
+1. **UI (old item 4):** `state/store.ts` (zustand), `map/MapView.tsx` (MapLibre + Esri World Imagery + deck.gl `MapboxOverlay`: heatmap/ground `BitmapLayer`s from `tileImageUrl` + z15 tile bounds, extruded `GeoJsonLayer`, ground shadow `SolidPolygonLayer` + roof shadows at z, sun-hours `BitmapLayer` from `hoursImage` with its `bounds`), 2D/3D toggle, area switcher, legend (`cssGradient`), **SYNTHETIC badge** when `manifest.synthetic`, `main.tsx`/`App.tsx`.
+2. **Simulator (old item 5):** date + time slider (Asia/Dhaka), day mode (sunrise → sunset, 5-min steps, weight = Δt h) and year mode (fixed time, day 1 → 365, weight 1 day; quick jumps 21 Mar / 21 Jun / 23 Sep / 21 Dec), speed, play/pause awaiting each `ShadowClient.frame`, sun arc/compass SVG, "sun near horizon" when `frame.nearHorizon`.
+3. `just dev` + browser check (`run` skill, screenshots), then tick PLAN Day 4.
+4. Look at the 1,964 → 1,965 patch count change on the new machine (library versions or the TMY download).
+
+### Open / blocked
+
+Unchanged from checkpoint 3: Earth Engine auth (user action), tippecanoe/GDAL (sudo, not blocking), area bboxes, `fuse.default_floors` TO_VERIFY, PVGIS DNI review. CUDA toolkit not installed (GPU backend still deferred).

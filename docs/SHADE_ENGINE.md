@@ -129,10 +129,11 @@ shadow_A(z) = F_A ∪ (F_A + v) ∪ ⋃_edges quad(e, e + v)        # swept pris
 
 - **Ground layer:** `⋃_A shadow_A(0)` minus all footprints.
 - **Roof layer** (building B): `⋃_{A: h_A > h_B} shadow_A(h_B) ∩ F_B`, candidate A from a spatial index (Flatbush) within `(h_max − h_B)/tan α`.
-- Computed in a Web Worker with `polygon-clipping`; cache per (sun position) frame; downsample to every 5 min during playback.
+- Computed in a Web Worker with **Clipper2** (`clipper2-ts`) on an integer **1 mm grid** (`geometry.ts` `GRID_PER_M`): output vertices are within 0.5 mm of the exact geometry, areas within ~0.5 mm × perimeter. Each swept part gets positive orientation, so one NonZero pass is the union; ground = `(box ∩ ⋃ parts) − ⋃ footprints`, roof = `F_B ∩ ⋃ parts`. (`polygon-clipping`, the first choice, throws "Unable to find segment" on dense cities; Clipper2 `rectClip` lost area on unions with holes, so the clip box is a general intersection.) Cache per (sun position) frame; downsample to every 5 min during playback.
+- Budget (demo city, 2,177 prisms, 612 roofs, node/V8 on a Ryzen 7 7700): ground over the area bbox 12–48 ms, all roofs 4–89 ms per frame; slowest at α = 8° (long shadows).
 - For α < 2°, cap shadow length at 500 m and show "sun near horizon". Only then: above 2° shadows keep their full length (a 100 m tower at 7° casts 814 m). Values: assumptions `shadow.cap_below_alt`, `shadow.max_length`; code `geometry.ts` `nearHorizon` / `shadowLength`.
 
-**Sun-hours accumulation layer:** during day/year playback, rasterize each frame's lit area (inverse of shadow) into an offscreen canvas at 1 m (UTM-aligned) with additive blend weighted by Δt; display as a colour ramp. This is exact geometry, just integrated per frame.
+**Sun-hours accumulation layer:** during day/year playback, rasterize each frame's lit area (inverse of shadow) at 1 m and add the frame weight Δt (hours in day mode, 1 day in year mode); display as a colour ramp. This is exact geometry, just integrated per frame. Implementation (`web/src/shade/sunHours.ts`): the grid is in the **local true-north ENU frame** (not UTM: `LocalFrame` is linear in lon and lat, so the area's lon/lat bbox is an axis-aligned rectangle and the image maps 1:1 onto a `BitmapLayer`; a UTM grid would be rotated ~1°). Cells are sampled at their centres with half-open edges; ground and roof shadows are disjoint, so one even-odd scanline pass over all rings gives the shadow mask. Demo city, 21 Mar at 5-min steps: 145 frames in 3.3 s (worst 86 ms).
 
 **Year mode:** fixed local time, step day-of-year 1→365; quick jumps to 21 Mar, 21 Jun, 23 Sep, 21 Dec.
 

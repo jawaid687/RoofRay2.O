@@ -9,19 +9,35 @@
  *   shadow_A(z) = F_A ∪ (F_A + v) ∪ ⋃_edges quad(e, e + v)   (convex F: = hull(F ∪ F + v))
  *   ground  = ⋃_A shadow_A(0) − ⋃ footprints
  *   roof(B) = ⋃_{A: h_A > h_B} shadow_A(h_B) ∩ F_B
+ *
+ * Boolean ops use Clipper2 (clipper2-ts) on an integer millimetre grid: robust by construction (the
+ * float sweep in polygon-clipping threw "Unable to find segment" on the demo city). Every swept part is
+ * given positive orientation, so one NonZero pass unions any number of parts, convex or not.
  */
 
+import {
+  booleanOp,
+  ClipType,
+  booleanOpWithPolyTree,
+  FillRule,
+  PolyTree64,
+  type Path64,
+  type Paths64,
+  type PolyPath64,
+} from "clipper2-ts";
 import Flatbush from "flatbush";
-import polygonClipping, {
-  type MultiPolygon,
-  type Pair,
-  type Polygon,
-  type Ring,
-} from "polygon-clipping";
 import { A } from "../data/assumptions";
 import { RAD } from "./angles";
 
-export type { MultiPolygon, Pair, Polygon, Ring };
+export type Pair = [number, number];
+/** Not closed (last vertex ≠ first). */
+export type Ring = Pair[];
+/** Outer ring first, then holes. */
+export type Polygon = Ring[];
+export type MultiPolygon = Polygon[];
+
+/** Integer grid of the boolean ops: 1 mm. Local coords stay < 1e4 m, so products stay far below 2^53. */
+export const GRID_PER_M = 1000;
 
 /** SHADE_ENGINE §8: only below CAP_BELOW_ALT_DEG is the shadow length capped at MAX_SHADOW_M ("sun near horizon"). */
 export const MAX_SHADOW_M = A("shadow.max_length");
@@ -55,6 +71,7 @@ export interface Prism {
   id: string;
   h: number; // m above ground
   ring: Ring; // footprint outer ring, local metres, not closed
+  path: Path64; // the same ring on the mm grid, positive orientation
   convex: boolean;
   bbox: [number, number, number, number];
 }
@@ -71,7 +88,65 @@ export function makePrism(id: string, h: number, ring: Ring): Prism {
     x1 = Math.max(x1, x);
     y1 = Math.max(y1, y);
   }
-  return { id, h, ring: r, convex: isConvex(r), bbox: [x0, y0, x1, y1] };
+  return {
+    id,
+    h,
+    ring: r,
+    path: toPath(r, 0, 0),
+    convex: isConvex(r),
+    bbox: [x0, y0, x1, y1],
+  };
+}
+
+// ---------- mm grid conversion ----------
+
+/** Ring + (dx, dy) on the mm grid, positive orientation. */
+function toPath(r: Ring, dx: number, dy: number): Path64 {
+  const p: Path64 = r.map(([x, y]) => ({
+    x: Math.round((x + dx) * GRID_PER_M),
+    y: Math.round((y + dy) * GRID_PER_M),
+  }));
+  return signedArea2(p) < 0 ? p.reverse() : p;
+}
+
+function signedArea2(p: Path64): number {
+  let s = 0;
+  for (let i = 0, n = p.length; i < n; i++) {
+    const a = p[i];
+    const b = p[(i + 1) % n];
+    s += a.x * b.y - b.x * a.y;
+  }
+  return s;
+}
+
+function toRing(p: Path64): Ring {
+  return p.map((q) => [q.x / GRID_PER_M, q.y / GRID_PER_M]);
+}
+
+/** PolyTree → polygons with holes (islands inside holes become their own polygons). */
+function treeToMulti(tree: PolyPath64): MultiPolygon {
+  const out: MultiPolygon = [];
+  const walkOuter = (node: PolyPath64) => {
+    const poly: Polygon = [toRing(node.polygon!)];
+    for (let i = 0; i < node.count; i++) {
+      const hole = node.child(i);
+      poly.push(toRing(hole.polygon!));
+      for (let j = 0; j < hole.count; j++) walkOuter(hole.child(j));
+    }
+    out.push(poly);
+  };
+  for (let i = 0; i < tree.count; i++) walkOuter(tree.child(i));
+  return out;
+}
+
+function op(
+  clip: ClipType,
+  subject: Paths64,
+  clipPaths: Paths64 | null
+): MultiPolygon {
+  const tree = new PolyTree64();
+  booleanOpWithPolyTree(clip, subject, clipPaths, tree, FillRule.NonZero);
+  return treeToMulti(tree);
 }
 
 function openRing(r: Ring): Ring {
@@ -151,27 +226,47 @@ export function shadowStep(sun: Sun): Pair | null {
   return [-Math.sin(a) * k, -Math.cos(a) * k];
 }
 
+/** Parts of the swept shadow of `b` on the plane `dh` below its roof (mm grid, positive; NonZero-union them). */
+function shadowParts(
+  b: Prism,
+  dh: number,
+  sun: Sun,
+  step: Pair,
+  out: Paths64
+): void {
+  if (dh <= 0) return;
+  const s = shadowLength(dh, sun, step) / (dh * Math.hypot(step[0], step[1]));
+  const vx = step[0] * dh * s;
+  const vy = step[1] * dh * s;
+  const moved: Ring = b.ring.map(([x, y]) => [x + vx, y + vy]);
+  if (b.convex) {
+    out.push(toPath(convexHull(b.ring.concat(moved)), 0, 0));
+    return;
+  }
+  out.push(b.path, toPath(b.ring, vx, vy));
+  const n = b.ring.length;
+  for (let i = 0; i < n; i++) {
+    const p = b.ring[i];
+    const q = b.ring[(i + 1) % n];
+    const quad = toPath(
+      [p, q, [q[0] + vx, q[1] + vy], [p[0] + vx, p[1] + vy]],
+      0,
+      0
+    );
+    if (signedArea2(quad) !== 0) out.push(quad); // edges parallel to the sweep add nothing
+  }
+}
+
 /** Shadow of prism `b` on the horizontal plane `dh` metres below its roof. */
 export function prismShadow(
   b: Prism,
   dh: number,
   sun: Sun,
   step: Pair
-): Polygon[] {
-  if (dh <= 0) return [];
-  const s = shadowLength(dh, sun, step) / (dh * Math.hypot(step[0], step[1]));
-  const vx = step[0] * dh * s;
-  const vy = step[1] * dh * s;
-  const moved: Ring = b.ring.map(([x, y]) => [x + vx, y + vy]);
-  if (b.convex) return [[convexHull(b.ring.concat(moved))]];
-  const parts: Polygon[] = [[b.ring], [moved]];
-  const n = b.ring.length;
-  for (let i = 0; i < n; i++) {
-    const p = b.ring[i];
-    const q = b.ring[(i + 1) % n];
-    parts.push([[p, q, [q[0] + vx, q[1] + vy], [p[0] + vx, p[1] + vy]]]);
-  }
-  return polygonClipping.union(parts[0], ...parts.slice(1)); // MultiPolygon = Polygon[]
+): MultiPolygon {
+  const parts: Paths64 = [];
+  shadowParts(b, dh, sun, step, parts);
+  return parts.length ? op(ClipType.Union, parts, null) : [];
 }
 
 // ---------- layers ----------
@@ -195,17 +290,34 @@ export class ShadowScene {
     const ids = clip
       ? this.index.search(...expandToward(clip, step, reach))
       : this.prisms.map((_, i) => i);
-    const parts: Polygon[] = [];
+    const parts: Paths64 = [];
     for (const i of ids)
-      parts.push(...prismShadow(this.prisms[i], this.prisms[i].h, sun, step));
+      shadowParts(this.prisms[i], this.prisms[i].h, sun, step, parts);
     if (parts.length === 0) return [];
-    const shadow = polygonClipping.union(parts[0], ...parts.slice(1));
     const fps = (clip ? this.index.search(...clip) : ids).map(
-      (i) => [this.prisms[i].ring] as Polygon
+      (i) => this.prisms[i].path
     );
-    let out = fps.length ? polygonClipping.difference(shadow, ...fps) : shadow;
-    if (clip) out = polygonClipping.intersection(out, [boxRing(clip)]);
-    return out;
+    if (!clip) return op(ClipType.Difference, parts, fps);
+    // Intersect with the clip box first so the difference only sees the visible pieces. Not rectClip:
+    // it clips each path on its own and mishandled big shadow unions with holes (quadrant test, alt 25°).
+    const [x0, y0, x1, y1] = clip;
+    const box = toPath(
+      [
+        [x0, y0],
+        [x1, y0],
+        [x1, y1],
+        [x0, y1],
+      ],
+      0,
+      0
+    );
+    const shadow = booleanOp(
+      ClipType.Intersection,
+      [box],
+      parts,
+      FillRule.NonZero
+    );
+    return shadow.length ? op(ClipType.Difference, shadow, fps) : [];
   }
 
   /** Shadow cast onto roof `target` by taller neighbours: ⋃ shadow_A(h_B) ∩ F_B. */
@@ -214,17 +326,14 @@ export class ShadowScene {
     const B = this.prisms[target];
     if (!step || B.h >= this.hMax) return [];
     const reach = shadowLength(this.hMax - B.h, sun, step);
-    const parts: Polygon[] = [];
+    const parts: Paths64 = [];
     for (const i of this.index.search(...expandToward(B.bbox, step, reach))) {
       const occluder = this.prisms[i];
       if (i === target || occluder.h <= B.h) continue;
-      parts.push(...prismShadow(occluder, occluder.h - B.h, sun, step));
+      shadowParts(occluder, occluder.h - B.h, sun, step, parts);
     }
     if (parts.length === 0) return [];
-    return polygonClipping.intersection(
-      [B.ring],
-      polygonClipping.union(parts[0], ...parts.slice(1))
-    );
+    return op(ClipType.Intersection, [B.path], parts);
   }
 }
 
@@ -242,15 +351,6 @@ function expandToward(
     bb[1] + Math.min(dy, 0),
     bb[2] + Math.max(dx, 0),
     bb[3] + Math.max(dy, 0),
-  ];
-}
-
-function boxRing([x0, y0, x1, y1]: [number, number, number, number]): Ring {
-  return [
-    [x0, y0],
-    [x1, y0],
-    [x1, y1],
-    [x0, y1],
   ];
 }
 

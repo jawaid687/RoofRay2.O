@@ -79,3 +79,23 @@ Newest last. Keep entries short.
 
 - **What:** (1) the browser shadow cap (`MAX_SHADOW_M`) applied at every altitude, but §8 says "for α < 2°"; the test only checked 0.5°, so 500+ m shadows at 3–8° were silently truncated. (2) The export output changed (all-extent GeoJSON, PNGs) without an ENGINE_VERSION bump. (3) `stage_export` wrote `index.json` from other areas' manifests (undeclared inputs). (4) Weather fallback values and refraction constants were hard-coded instead of being in `assumptions.json`. (5) TS rounding used `Math.round` where numpy rounds half to even, and value 50 of [0, 100] hits exactly .5.
 - **Rule:** when a spec rule has a condition ("for α < 2°"), test both sides of it. Aggregates over several areas run outside cached stages. TS ports of numeric code need a parity fixture including tie and boundary values.
+
+### 2026-12-09 — Geometry library chosen on toy tests, crashed on a real city
+
+- **What:** `polygon-clipping` passed every unit test (2–3 axis-aligned boxes) but threw "Unable to find segment … in SweepLine tree" on the demo city at alt 25°/az 135°: a float-robustness bug that would have crashed the shadow worker in the browser. Found only by the Day 4 benchmark. Replaced by Clipper2 (`clipper2-ts`, integer 1 mm grid).
+- **Rule:** before building on a numeric/geometry library, run it on realistic dense input (the demo city, or a seeded random city in a committed test), not only hand-made shapes. `geometry.test.ts` "robustness on a dense random city" stays as the guard.
+
+### 2026-12-09 — Clipper2 `rectClip` lost area on unions with holes
+
+- **What:** clipping the ground shadow to the area box with `rectClip` returned 2 m² less (of 100k m²) than the sum of four quadrant clips at alt 25°, where shadows merge into large polygons with holes. Swapped for a general `Intersection` with the box; the mismatch dropped to mm².
+- **Rule:** test clipping code with an **additive invariant** (a partition of the clip box must sum to the whole), not only single-shape areas. A library's fast path is not trusted until that invariant passes.
+
+### 2026-12-09 — Switching to an integer grid without restating the precision
+
+- **What:** the 1 mm grid made 3 tests fail at their 1e-6 m tolerance. Right fix: state the precision (vertices ±0.5 mm, area ±0.5 mm × perimeter) in SHADE_ENGINE §8 and set test tolerances to it with a comment, in the same change.
+- **Rule:** when a numeric representation changes, write its precision into the spec first, then derive test tolerances from that text, never just loosen numbers until green.
+
+### 2026-12-09 — lon/lat round trip added a sliver raster column
+
+- **What:** the sun-hours grid used `ceil((x1 − x0)/cell)`; after `toLonLat → toLocal` an edge sat at 100.0000000001 m, giving 201 columns instead of 200.
+- **Rule:** any `ceil`/`floor` on a coordinate that went through a float conversion gets an explicit epsilon (`EDGE_EPS`), and a test with an integer-aligned extent that went through the round trip.

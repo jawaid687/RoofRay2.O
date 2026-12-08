@@ -81,26 +81,26 @@ uv sync --extra ee                                   # Earth Engine deps are an 
 - **Irradiance:** `irradiance/poa.py` folds the TMY + Perez into per-(patch, month) weights once per area; per-cell energy is `bits @ W` (BLAS) + SVF·sky + ground. Exact model: `SHADE_ENGINE.md §6` (the TS port must match it).
 - **Height input:** `height/tile.py` defines the `HeightSource` protocol (`LOD1Prisms` today) and the COG + meta.json tile format. Future DSM/ML sources plug in here, and the engine never sees polygons.
 
-## Hardware (checked 2026-12-07)
+## Hardware (checked 2026-12-09; the machine changed since 2026-12-07)
 
 Current dev/build machine:
 
-- **CPU:** AMD Ryzen 7 5700X, 8 cores / 16 threads, up to 4.67 GHz → numba `prange` uses 16 threads.
-- **RAM:** 15 GiB + 4 GiB swap → stream tiles; never load a whole area's rasters at once.
-- **GPU:** **AMD Radeon RX 6600 (Navi 23, RDNA2, 8 GB)**. Vulkan 1.4 via Mesa RADV works. **No CUDA, no ROCm installed.** The numba-cuda path in the docs does not run here (GPU backend: see open question below).
-- **Disk:** `/` is 55 GB ext4 with **only ~9.3 GB free**. Keep `data/` lean and clean intermediates; heavy data can go on the unmounted 631 GB NTFS partition (`sda3`) if it gets mounted.
-- **OS:** Ubuntu 26.04.1 LTS, kernel 7.0.0-44.
-- **Toolchain present:** Python 3.14.4, Node 22.22.1, npm 9.2.0, git 2.53.
-- **Installed in `~/.local/bin`:** uv, just, pnpm 10 (pnpm 12 breaks under corepack).
-- **Still missing:** tippecanoe, GDAL CLI (needed for Day 3 export; need sudo/apt), Earth Engine auth.
+- **CPU:** AMD Ryzen 7 7700, 8 cores / 16 threads → numba `prange` uses 16 threads.
+- **RAM:** 14 GiB → stream tiles; never load a whole area's rasters at once.
+- **GPU:** **NVIDIA GeForce RTX 4070 SUPER (12 GB)**, driver 620.73, **no CUDA toolkit installed** (numba-cuda can likely use pip CUDA wheels in the venv; not set up yet). Also an AMD Raphael iGPU.
+- **Disk:** `/` is 196 GB with ~170 GB free. `data/` is gitignored and does not travel between machines: rebuild with `just pipeline demo` (~30 s).
+- **OS:** Ubuntu 26.04.1 LTS, kernel 7.0.0-48.
+- **Toolchain present:** Python 3 (system), Node 22.22.1, corepack, git.
+- **Installed in `~/.local/bin`:** uv 0.13.13, just 1.59, pnpm 10.34.9 (corepack; pnpm 12 breaks under corepack).
+- **Still missing:** tippecanoe, GDAL CLI (sudo/apt; not blocking), Earth Engine auth, CUDA.
 
 Rules:
 
 - The CPU fallback path must always work.
 - Select the backend automatically; `ROOFRAY_BACKEND=gpu|cpu` overrides.
-- Python 3.14 is the system Python, but the project pins **3.12** via uv (geospatial/numba wheels).
+- The project pins **Python 3.12** via uv (geospatial/numba wheels), whatever the system Python is.
 
-**Open:** the previously planned build machine had an **RTX 3060 Ti (CUDA)**. If this AMD machine is now the build machine, the GPU kernel backend needs a vendor-neutral choice (e.g. wgpu-py / WGSL compute on Vulkan) instead of numba-cuda.
+**GPU backend:** with an NVIDIA card, the planned numba-cuda path is viable again (the vendor-neutral wgpu question from the AMD machine is moot). Still deferred: CPU takes ~5 s for the demo tile.
 
 ## Testing expectations
 

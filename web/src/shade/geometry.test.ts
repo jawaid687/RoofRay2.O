@@ -73,10 +73,12 @@ describe("shadow of one prism", () => {
     const L = h / Math.tan((30 * Math.PI) / 180);
     const e = extent(mp);
     // shadow goes north-west: tip at (−L sin135°, −L cos135°) = (−L/√2, +L/√2), ± half the footprint
-    expect(e.x0).toBeCloseTo(-L / Math.SQRT2 - 0.5, 6);
-    expect(e.y1).toBeCloseTo(L / Math.SQRT2 + 0.5, 6);
+    // boolean ops run on a 1 mm grid (GRID_PER_M): vertices are within 0.5 mm
+    expect(e.x0).toBeCloseTo(-L / Math.SQRT2 - 0.5, 3);
+    expect(e.y1).toBeCloseTo(L / Math.SQRT2 + 0.5, 3);
     // swept unit square: area = 1 + L·(projected width of the square across the sweep) = 1 + L·√2
-    expect(polygonArea(mp)).toBeCloseTo(1 + L * Math.SQRT2, 6);
+    // (grid rounding: ≤ 0.5 mm × ~72 m perimeter ≈ 0.04 m²)
+    expect(polygonArea(mp)).toBeCloseTo(1 + L * Math.SQRT2, 1);
   });
 
   it("non-convex footprint: swept area matches the analytic value", () => {
@@ -104,7 +106,7 @@ describe("shadow of one prism", () => {
     expect(nearHorizon(low)).toBe(true);
     expect(-extent(prismShadow(b, 100, low, shadowStep(low)!)).x0).toBeCloseTo(
       MAX_SHADOW_M,
-      6
+      3 // 1 mm grid
     );
     // α = 7°: an 814 m shadow must NOT be truncated
     const sun7 = { altitude: 7, azimuth: 90 };
@@ -113,7 +115,7 @@ describe("shadow of one prism", () => {
     expect(L7).toBeGreaterThan(MAX_SHADOW_M);
     expect(
       -extent(prismShadow(b, 100, sun7, shadowStep(sun7)!)).x0
-    ).toBeCloseTo(L7, 6);
+    ).toBeCloseTo(L7, 3); // 1 mm grid
     expect(shadowStep({ altitude: -1, azimuth: 90 })).toBeNull();
   });
 });
@@ -148,4 +150,58 @@ describe("scene layers", () => {
     const g = scene.ground(sun, [0, 60, 10, 80]);
     expect(polygonArea(g)).toBeCloseTo(100, 6); // house shadow beyond the house: y 60..70
   });
+});
+
+describe("robustness on a dense random city", () => {
+  // polygon-clipping (float sweep) threw "Unable to find segment … in SweepLine tree" on the demo city at
+  // alt 25°/az 135°. Seeded random rotated boxes reproduce that kind of input without data/.
+  let seed = 7;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
+  const prisms = Array.from({ length: 600 }, (_, i) => {
+    const cx = rnd() * 600,
+      cy = rnd() * 600,
+      w = 6 + rnd() * 20,
+      d = 6 + rnd() * 20,
+      t = rnd() * Math.PI;
+    const ring: Ring = [
+      [-w, -d],
+      [w, -d],
+      [w, d],
+      [-w, d],
+    ].map(([x, y]) => [
+      cx + (x / 2) * Math.cos(t) - (y / 2) * Math.sin(t),
+      cy + (x / 2) * Math.sin(t) + (y / 2) * Math.cos(t),
+    ]);
+    return makePrism(`b${i}`, 6 + rnd() * 60, ring);
+  });
+  const scene = new ShadowScene(prisms);
+
+  it.each([
+    [60, 135],
+    [25, 135],
+    [8, 250],
+  ])(
+    "alt %i° az %i°: no throw; clipped quadrants add up to the whole",
+    (alt, az) => {
+      const sun = { altitude: alt, azimuth: az };
+      const whole = polygonArea(scene.ground(sun, [100, 100, 500, 500]));
+      let parts = 0;
+      for (const [x, y] of [
+        [100, 100],
+        [300, 100],
+        [100, 300],
+        [300, 300],
+      ])
+        parts += polygonArea(scene.ground(sun, [x, y, x + 200, y + 200]));
+      expect(whole).toBeGreaterThan(0);
+      expect(Math.abs(parts - whole) / whole).toBeLessThan(1e-6);
+      let roofs = 0;
+      for (let i = 0; i < prisms.length; i++) {
+        const a = polygonArea(scene.roof(i, sun));
+        expect(a).toBeLessThanOrEqual(polygonArea([[prisms[i].ring]]) + 0.05);
+        roofs += a;
+      }
+      expect(roofs).toBeGreaterThan(0);
+    }
+  );
 });
