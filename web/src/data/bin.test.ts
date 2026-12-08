@@ -6,8 +6,12 @@ const dir = new URL("../__fixtures__/", import.meta.url);
 
 describe("roofray-bin reader vs Python writer", () => {
   const bytes = readFileSync(new URL("container.bin", dir));
-  const expected = JSON.parse(readFileSync(new URL("container.json", dir), "utf8"));
-  const c = decode(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+  const expected = JSON.parse(
+    readFileSync(new URL("container.json", dir), "utf8")
+  );
+  const c = decode(
+    bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+  );
 
   it("reads header and meta (incl. unicode)", () => {
     expect(c.kind).toBe(expected.kind);
@@ -16,7 +20,11 @@ describe("roofray-bin reader vs Python writer", () => {
 
   it("decodes every block exactly, incl. a misaligned float64", () => {
     expect(Object.keys(c.blocks)).toEqual(Object.keys(expected.blocks));
-    for (const [name, e] of Object.entries<{ dtype: string; shape: number[]; values: number[] }>(expected.blocks)) {
+    for (const [name, e] of Object.entries<{
+      dtype: string;
+      shape: number[];
+      values: number[];
+    }>(expected.blocks)) {
       const b = c.blocks[name];
       expect(b.dtype).toBe(e.dtype);
       expect(b.shape).toEqual(e.shape);

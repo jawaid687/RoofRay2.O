@@ -3,8 +3,16 @@
  * [u32 header_len][header JSON][blocks, 4-byte aligned]. Little-endian, C-order.
  */
 
-export type DType = "uint8" | "int16" | "uint16" | "int32" | "uint32" | "float32" | "float64";
-export type TypedArray = Uint8Array | Int16Array | Uint16Array | Int32Array | Uint32Array | Float32Array | Float64Array;
+export type DType =
+  "uint8" | "int16" | "uint16" | "int32" | "uint32" | "float32" | "float64";
+export type TypedArray =
+  | Uint8Array
+  | Int16Array
+  | Uint16Array
+  | Int32Array
+  | Uint32Array
+  | Float32Array
+  | Float64Array;
 
 export interface BlockSpec {
   name: string;
@@ -38,12 +46,17 @@ const CTORS = {
 
 const LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
-export function decode<M = Record<string, unknown>>(buf: ArrayBuffer): Container<M> {
+export function decode<M = Record<string, unknown>>(
+  buf: ArrayBuffer
+): Container<M> {
   if (!LITTLE_ENDIAN) throw new Error("big-endian hosts are not supported");
   const dv = new DataView(buf);
   const hlen = dv.getUint32(0, true);
-  const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hlen)));
-  if (header.format !== "roofray-bin" || header.version !== 1) throw new Error("not a roofray-bin v1 container");
+  const header = JSON.parse(
+    new TextDecoder().decode(new Uint8Array(buf, 4, hlen))
+  );
+  if (header.format !== "roofray-bin" || header.version !== 1)
+    throw new Error("not a roofray-bin v1 container");
   const base = 4 + hlen;
   const blocks: Record<string, Block> = {};
   for (const b of header.blocks as BlockSpec[]) {
