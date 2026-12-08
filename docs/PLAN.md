@@ -8,62 +8,75 @@ Hackathon project. Build window: **7 days**, implemented with Claude Code.
 
 ## Decisions (from design review)
 
-| Topic | Decision |
-|---|---|
-| User | Building owners (homeowners) |
-| Areas | Dhanmondi, Mirpur, Gulshan, Uttara (each ~1–3 km²) |
-| Footprints | Google Open Buildings v3 polygons |
-| Heights | Google Open Buildings 2.5D Temporal, year 2023, median inside polygon |
-| Geometry model | LOD1 flat-roof prisms, flat terrain (z = 0) |
-| Weather | PVGIS TMY (hourly GHI/DNI/DHI/T/wind) |
-| Shade engine | Sky-patch shadow sweeps on 1 m height grid → per-cell visibility bitmask + SVF; analytic shadow polygons for live views |
-| Energy | Perez transposition, Faiman cell temp, PVWatts-style losses |
-| Panels | 4 generic types; south-facing, ~20–23° tilt, 1 m setback, winter-solstice row spacing |
-| Presets | Max capacity, Best ROI, Match kWh |
-| Input | Annual / monthly kWh only (appliance & bill calculator later) |
-| Finance | 25-yr: payback, NPV, IRR, LCOE; net metering; CO₂ via grid emission factor |
-| Stack | Python 3.12 (uv, numba/numba-cuda, pvlib) + React/TS/Vite/MapLibre/deck.gl |
-| Delivery | Static first: Cloudflare Pages + R2; dynamic later via same `compute_tile` |
-| Language | English now, Bangla later |
+| Topic          | Decision                                                                                                                |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| User           | Building owners (homeowners)                                                                                            |
+| Areas          | Dhanmondi, Mirpur, Gulshan, Uttara (each ~1–3 km²)                                                                      |
+| Footprints     | Google Open Buildings v3 polygons                                                                                       |
+| Heights        | Google Open Buildings 2.5D Temporal, year 2023, median inside polygon                                                   |
+| Geometry model | LOD1 flat-roof prisms, flat terrain (z = 0)                                                                             |
+| Weather        | PVGIS TMY (hourly GHI/DNI/DHI/T/wind)                                                                                   |
+| Shade engine   | Sky-patch shadow sweeps on 1 m height grid → per-cell visibility bitmask + SVF; analytic shadow polygons for live views |
+| Energy         | Perez transposition, Faiman cell temp, PVWatts-style losses                                                             |
+| Panels         | 4 generic types; south-facing, ~20–23° tilt, 1 m setback, winter-solstice row spacing                                   |
+| Presets        | Max capacity, Best ROI, Match kWh                                                                                       |
+| Input          | Annual / monthly kWh only (appliance & bill calculator later)                                                           |
+| Finance        | 25-yr: payback, NPV, IRR, LCOE; net metering; CO₂ via grid emission factor                                              |
+| Stack          | Python 3.12 (uv, numba/numba-cuda, pvlib) + React/TS/Vite/MapLibre/deck.gl                                              |
+| Delivery       | Static first: Cloudflare Pages + R2; dynamic later via same `compute_tile`                                              |
+| Language       | English now, Bangla later                                                                                               |
 
 ## 7-day build
 
 Each day ends with something demoable. Acceptance criteria in brackets.
 
 ### Day 1 — Scaffold + data
+
 - [ ] Monorepo scaffold, `justfile`, uv (py3.12), pnpm, pytest/vitest, `shared/` schemas stubbed
 - [ ] Area configs (`pipeline/configs/areas/*.yaml`) with bboxes
 - [ ] Ingest Open Buildings v3 polygons + 2.5D 2023 height raster for 4 areas (Earth Engine export) **[risk: EE access — check first hour]**
 - [ ] Fuse → `buildings.parquet` (id, geom, height_m, height_conf, area) **[hand-check ~20 buildings' floor counts; record MAE]**
 - [ ] PVGIS TMY fetched + cached per area
+
 ### Day 2 — Shade engine
+
 - [ ] Height tile rasterization (1 m COG, UTM 46N, + building-id raster)
 - [ ] Solar position table (15-min, full year) + sky-patch binning
 - [ ] Shadow-sweep kernel (numba CPU + numba-cuda), visibility bitmasks for roof cells
 - [ ] Horizon angles (32 dirs) → SVF
 - [ ] **[shadow length test passes; binned vs unbinned < 1 %]**
+
 ### Day 3 — Irradiance + export
+
 - [x] Per-roof-cell annual/monthly POA (horizontal + default tilt), shading-loss %
 - [~] Export: per-building chunks ✅, area sun-table ✅, buildings GeoJSON ✅ → PMTiles needs tippecanoe; heatmap raster PMTiles pending
 - [ ] `just pipeline-all` completes for all 4 areas **[timings logged]**
+
 ### Day 4 — Map + shade views
-- [ ] MapLibre + satellite basemap + deck.gl extruded buildings, 2D/3D toggle, area switcher
-- [ ] Area heatmap layer + legend
-- [ ] TS solar position (NOAA) **[within 0.05° of pvlib]**
-- [ ] Analytic shadow polygons (ground + onto lower roofs) in a Web Worker
-- [ ] Shadow slider (date + time), auto-simulator **day mode** and **year mode**, sun arc/compass, sun-hours accumulation layer
+
+- [x] MapLibre + satellite basemap + deck.gl extruded buildings, 2D/3D toggle, area switcher
+- [x] Area heatmap layer + legend
+- [x] TS solar position (NOAA) **[within 0.05° of pvlib]**
+- [x] Analytic shadow polygons (ground + onto lower roofs) in a Web Worker
+- [x] Shadow slider (date + time), auto-simulator **day mode** and **year mode**, sun arc/compass, sun-hours accumulation layer
+
 ### Day 5 — Roof + layout
+
 - [ ] Building select → load chunk → roof cell heatmap, usable area, shading loss, max panels
 - [ ] TS energy model (Perez, IAM, Faiman, losses) **[parity with Python < 0.5 %]**
 - [ ] Layout engine: setback polygon, row pitch, grid offset search, presets (Max / Best ROI / Match kWh)
 - [ ] Panel catalogue switcher + "next best"
+
 ### Day 6 — Finance + edit mode
+
 - [ ] Finance engine + dashboard (kWp, kWh/yr, cost, payback, NPV, IRR, LCOE, CO₂) + Assumptions panel
 - [ ] kWh input (annual or 12 monthly values)
 - [ ] Monthly generation chart
 - [ ] Edit mode: snap, add/delete/drag, multi-select, global tilt/azimuth, per-panel shading color, live recompute, undo/redo, reset
 - [ ] Verify Bangladesh tariff / net-metering / emission factor / prices; fill `assumptions.json` sources
+
 ### Day 7 — Polish + pitch
+
 - [ ] Shareable URL state
 - [ ] Address / place search
 - [ ] Tree canopy layer (Meta/WRI 1 m) **if time** — else disclaimer
@@ -91,11 +104,11 @@ Each day ends with something demoable. Acceptance criteria in brackets.
 
 ## Risks
 
-| Risk | Mitigation |
-|---|---|
-| Earth Engine export access/latency | Register EE project day 1 hour 1; export bboxes small; cache in `data/raw` |
-| 2.5D height error, esp. high-rises | Report measured MAE honestly; dev-config height overrides for demo buildings |
-| Trees unmodelled | Disclaimer in UI; canopy layer as stretch |
-| Python vs TS energy drift | Parity test in CI from day 5 |
-| Tariff / net-metering facts outdated | Every value sourced + dated in `assumptions.json`; visible in UI |
-| Chunk size / bitmask volume | Patch size configurable; lazy per-building loading |
+| Risk                                 | Mitigation                                                                   |
+| ------------------------------------ | ---------------------------------------------------------------------------- |
+| Earth Engine export access/latency   | Register EE project day 1 hour 1; export bboxes small; cache in `data/raw`   |
+| 2.5D height error, esp. high-rises   | Report measured MAE honestly; dev-config height overrides for demo buildings |
+| Trees unmodelled                     | Disclaimer in UI; canopy layer as stretch                                    |
+| Python vs TS energy drift            | Parity test in CI from day 5                                                 |
+| Tariff / net-metering facts outdated | Every value sourced + dated in `assumptions.json`; visible in UI             |
+| Chunk size / bitmask volume          | Patch size configurable; lazy per-building loading                           |

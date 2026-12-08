@@ -114,3 +114,18 @@ Newest last. Keep entries short.
 
 - **What:** `ShadowClient` resolved calls only on `onmessage`; a worker that failed to load or crashed left every awaited frame pending forever, which would freeze the planned playback loop.
 - **Rule:** every request/response wrapper (worker, fetch, socket) rejects all pending calls on the channel's error/close events and refuses later calls; test it with a fake channel.
+
+### 2026-12-09 — Library major versions not checked against each other (MapLibre 6 × deck.gl 9.4)
+
+- **What:** the scaffold pinned MapLibre GL 6 and deck.gl 9.4. deck's **interleaved** `MapboxOverlay` reads MapLibre's private `map.transform`, which v6 removed: every frame threw in `getViewport` and no deck layer drew. MapLibre 6 also locates its worker next to its own module URL, which Vite's dep pre-bundling moves ("Worker failed to load"). Typecheck and unit tests were green; only the browser showed it.
+- **Rule:** when two libraries integrate through private internals (map ↔ overlay), check the pairing in a real browser the day the dependency is added. Fixes in place: overlaid mode (public getters only) and `setWorkerUrl(…maplibre-gl-worker.mjs?url)`. Headless check: Chrome + the CDP script (PROGRESS checkpoint 6).
+
+### 2026-12-09 — 5 cm lift was not enough to draw roof shadows over the roof
+
+- **What:** roof shadow polygons at `h + 0.05 m` lost the depth test against the extruded roof top at city zoom and were invisible in 3D (2D looked fine). Fixed with deck's `getPolygonOffset` pulled further toward the camera, keeping the 5 cm lift.
+- **Rule:** coplanar overlays in 3D need a depth offset, not a small world-space lift; verify them with a 3D screenshot at the zoom people use.
+
+### 2026-12-09 — Reset raced with an in-flight async continuation (found by code review)
+
+- **What:** `Player.load()` reset the position to 0, but the loop awaiting the previous frame then wrote `next = i + 1` over it, so the next schedule started part-way and skipped frames. The same shape existed in the scrub loop (a late frame from the old area after an area switch). The tests never reset mid-frame.
+- **Rule:** any state an `await` continuation writes must be re-validated after the await (same schedule / same area / same generation) before writing. Test resets and switches while a call is in flight, using a fake with a manual gate.

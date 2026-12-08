@@ -1,0 +1,329 @@
+/**
+ * MapLibre (Esri World Imagery) + deck.gl `MapboxOverlay` (overlaid). Display only (CLAUDE.md rule 1):
+ * every layer shows a computed result (pipeline PNGs, worker shadow polygons, worker sun-hours image);
+ * no renderer lighting or shadow maps are used.
+ */
+import { MapboxOverlay } from "@deck.gl/mapbox";
+import { BitmapLayer, GeoJsonLayer, SolidPolygonLayer } from "@deck.gl/layers";
+import type { Layer, PickingInfo } from "@deck.gl/core";
+import * as maplibregl from "maplibre-gl";
+import "maplibre-gl/dist/maplibre-gl.css";
+// MapLibre 6 finds its worker next to its own module URL; Vite's dep pre-bundling moves the module, so point
+// at the (self-contained) worker file explicitly. Works in dev and build.
+import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { BBox, BuildingFeature, Manifest } from "../data/source";
+import { dataSource } from "../data/instance";
+import { useStore } from "../state/store";
+import { PANEL_OFFSET_PX } from "../ui/Panel";
+import { colorAt, type ColormapName } from "../ui/colormap";
+import { tileKeyBounds } from "./tiles";
+
+maplibregl.setWorkerUrl(maplibreWorkerUrl);
+
+const ESRI_ATTR =
+  "Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community";
+
+const STYLE: maplibregl.StyleSpecification = {
+  version: 8,
+  sources: {
+    imagery: {
+      type: "raster",
+      tiles: [
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      ],
+      tileSize: 256,
+      maxzoom: 19,
+      attribution: ESRI_ATTR,
+    },
+  },
+  layers: [{ id: "imagery", type: "raster", source: "imagery" }],
+};
+
+const PITCH_3D = 55;
+const DHAKA_VIEW = { center: [90.4, 23.79] as [number, number], zoom: 12 }; // before an area loads
+const SHADOW_RGBA: [number, number, number, number] = [12, 14, 40, 120];
+const PICK_ONLY_RGBA: [number, number, number, number] = [255, 255, 255, 1];
+const OUT_OF_AREA_RGBA: [number, number, number, number] = [150, 150, 150, 200];
+// Flat layers lie on (or just above) a surface: blend in draw order without writing depth, so they neither
+// z-fight with each other nor hide later layers; extruded buildings still occlude them.
+const FLAT = { depthWriteEnabled: false } as const;
+const ROOF_SHADOW_LIFT_M = 0.05;
+const ROOF_SHADOW_DEPTH_OFFSET = 5000; // extra deck polygon offset: pulls roof shadows in front of the roof top they lie on
+
+/** Computed shadow polygons (lon/lat rings, optional z) as a translucent fill. */
+function shadowLayer(
+  id: string,
+  data: number[][][][],
+  getPolygonOffset?: (p: { layerIndex: number }) => [number, number]
+) {
+  return new SolidPolygonLayer<number[][][]>({
+    id,
+    data,
+    getPolygon: (p) => p as [number, number][][],
+    getFillColor: SHADOW_RGBA,
+    parameters: FLAT,
+    ...(getPolygonOffset ? { getPolygonOffset } : {}),
+  });
+}
+
+interface TileImages {
+  area: string;
+  heatmap: { key: string; url: string; bounds: BBox }[];
+  ground: { key: string; url: string; bounds: BBox }[];
+}
+
+function useTileImages(m: Manifest | null): TileImages | null {
+  const [t, setT] = useState<TileImages | null>(null);
+  useEffect(() => {
+    if (!m) return;
+    let stale = false;
+    const urls = (layer: "heatmap" | "ground") =>
+      Promise.all(
+        m.tiles.map(async (key) => ({
+          key,
+          url: await dataSource.tileImageUrl(m.area, layer, key),
+          bounds: tileKeyBounds(key),
+        }))
+      );
+    Promise.all([urls("heatmap"), urls("ground")])
+      .then(([heatmap, ground]) => {
+        if (!stale) setT({ area: m.area, heatmap, ground });
+      })
+      .catch((e) => {
+        if (!stale)
+          useStore.getState().set({
+            error: `heatmap tiles: ${e instanceof Error ? e.message : String(e)}`,
+          });
+      });
+    return () => {
+      stale = true;
+    };
+  }, [m]);
+  return t && m && t.area === m.area ? t : null;
+}
+
+function buildingTooltip(info: PickingInfo): string | null {
+  const f = info.object as BuildingFeature | undefined;
+  if (!f?.properties) return null;
+  const p = f.properties;
+  const fmt = (v: number | null, d = 0) => (v === null ? "–" : v.toFixed(d));
+  return [
+    `Building ${p.id}${p.in_area ? "" : " (outside area)"}`,
+    `Height ${p.height_m.toFixed(1)} m (confidence ${p.height_conf.toFixed(2)})`,
+    p.in_area
+      ? `Roof yield ${fmt(p.kwh_m2_yr_mean)} kWh/m²/yr (p90 ${fmt(p.kwh_m2_yr_p90)})`
+      : "",
+    p.in_area && p.shading_loss_mean !== null
+      ? `Shading loss ${(p.shading_loss_mean * 100).toFixed(1)} %`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+export function MapView() {
+  const el = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const overlayRef = useRef<MapboxOverlay | null>(null);
+  const [loaded, setLoaded] = useState(false);
+
+  const manifest = useStore((s) => s.manifest);
+  const buildings = useStore((s) => s.buildings);
+  const view = useStore((s) => s.view);
+  const layers = useStore((s) => s.layers);
+  const frame = useStore((s) => s.frame);
+  const hours = useStore((s) => s.hours);
+  const tiles = useTileImages(manifest);
+
+  useEffect(() => {
+    const map = new maplibregl.Map({
+      container: el.current!,
+      style: STYLE,
+      ...DHAKA_VIEW,
+      maxPitch: 75,
+      attributionControl: false,
+    });
+    map.addControl(
+      new maplibregl.NavigationControl({ visualizePitch: true }),
+      "top-right"
+    );
+    map.addControl(
+      new maplibregl.ScaleControl({ unit: "metric" }),
+      "bottom-right"
+    );
+    // Overlaid, not interleaved: deck.gl 9.4's interleaved path reads MapLibre's private `map.transform`, which
+    // MapLibre 6 removed (crash in getViewport). Overlaid mode uses public getters only; the basemap is a single
+    // raster layer, so there is nothing to interleave with.
+    const overlay = new MapboxOverlay({
+      interleaved: false,
+      layers: [],
+      getTooltip: buildingTooltip,
+    });
+    map.addControl(overlay);
+    map.on("load", () => setLoaded(true));
+    mapRef.current = map;
+    overlayRef.current = overlay;
+    if (import.meta.env.DEV)
+      (globalThis as unknown as { __roofrayMap: maplibregl.Map }).__roofrayMap =
+        map;
+    return () => {
+      map.remove();
+      mapRef.current = null;
+      overlayRef.current = null;
+    };
+  }, []);
+
+  // fly to a newly loaded area
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !manifest) return;
+    const [w, s, e, n] = manifest.bbox_wgs84;
+    map.fitBounds(
+      [
+        [w, s],
+        [e, n],
+      ],
+      {
+        padding: { top: 60, bottom: 60, right: 60, left: PANEL_OFFSET_PX + 60 },
+        pitch: useStore.getState().view === "3d" ? PITCH_3D : 0,
+        bearing: 0,
+        duration: 1200,
+      }
+    );
+  }, [manifest]);
+
+  useEffect(() => {
+    mapRef.current?.easeTo({
+      pitch: view === "3d" ? PITCH_3D : 0,
+      duration: 600,
+    });
+  }, [view]);
+
+  const hoursImage = useMemo(
+    () =>
+      hours && hours.frames > 0
+        ? new ImageData(
+            new Uint8ClampedArray(hours.data),
+            hours.width,
+            hours.height
+          )
+        : null,
+    [hours]
+  );
+
+  const deckLayers = useMemo(() => {
+    if (!manifest) return [];
+    const out: Layer[] = [];
+    const is3d = view === "3d";
+    if (tiles && layers.ground)
+      for (const t of tiles.ground)
+        out.push(
+          new BitmapLayer({
+            id: `ground-${t.key}`,
+            image: t.url,
+            bounds: t.bounds,
+            parameters: FLAT,
+          })
+        );
+    if (tiles && layers.heatmap)
+      for (const t of tiles.heatmap)
+        out.push(
+          new BitmapLayer({
+            id: `heatmap-${t.key}`,
+            image: t.url,
+            bounds: t.bounds,
+            parameters: FLAT,
+          })
+        );
+    if (hoursImage && hours && layers.hours)
+      out.push(
+        new BitmapLayer({
+          id: "sun-hours",
+          image: hoursImage,
+          bounds: hours.bounds,
+          opacity: 0.85,
+          parameters: FLAT,
+        })
+      );
+    if (frame && layers.shadows)
+      out.push(shadowLayer("ground-shadows", frame.ground));
+    if (buildings) {
+      const [lo, hi] = manifest.legend.kwh_m2_yr;
+      const ramp = manifest.colormaps.heatmap as ColormapName;
+      out.push(
+        new GeoJsonLayer({
+          id: "buildings",
+          data: buildings as unknown as GeoJSON.FeatureCollection,
+          extruded: is3d,
+          filled: true, // 2D: near-transparent fill, so the heatmap shows through and the roof stays pickable
+          stroked: !is3d,
+          wireframe: false,
+          pickable: true,
+          autoHighlight: true,
+          highlightColor: [255, 255, 255, 90],
+          lineWidthUnits: "pixels",
+          getLineWidth: 1,
+          getLineColor: [255, 255, 255, 140],
+          getElevation: (f) =>
+            (f.properties as BuildingFeature["properties"]).height_m,
+          getFillColor: (f) => {
+            const p = f.properties as BuildingFeature["properties"];
+            if (!is3d) return PICK_ONLY_RGBA;
+            return p.in_area && p.kwh_m2_yr_mean !== null
+              ? colorAt(ramp, p.kwh_m2_yr_mean, lo, hi)
+              : OUT_OF_AREA_RGBA;
+          },
+          // Wall tint only (reads as 3D). Never a shade source: shade is the computed polygons (CLAUDE.md rule 1).
+          material: {
+            ambient: 0.6,
+            diffuse: 0.5,
+            shininess: 8,
+            specularColor: [40, 40, 40],
+          },
+          updateTriggers: { getFillColor: [lo, hi, ramp, is3d] },
+        })
+      );
+    }
+    if (frame && layers.shadows && frame.roofs.length) {
+      // 3D: at the roof height (+ lift); 2D: flat buildings, so flat shadows (z would shift them under perspective)
+      const roofPolys = frame.roofs.flatMap((r) =>
+        r.polygons.map((poly) =>
+          poly.map((ring) =>
+            ring.map(([x, y, z]) =>
+              is3d ? [x, y, z + ROOF_SHADOW_LIFT_M] : [x, y]
+            )
+          )
+        )
+      );
+      out.push(
+        shadowLayer("roof-shadows", roofPolys, ({ layerIndex }) => [
+          0,
+          -layerIndex * 100 - ROOF_SHADOW_DEPTH_OFFSET,
+        ])
+      );
+    }
+    return out;
+  }, [manifest, buildings, tiles, view, layers, frame, hours, hoursImage]);
+
+  useEffect(() => {
+    if (loaded) overlayRef.current?.setProps({ layers: deckLayers });
+  }, [deckLayers, loaded]);
+
+  // one attribution control: basemap + the area's data sources (PVGIS, buildings)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const ctl = new maplibregl.AttributionControl({
+      compact: false,
+      customAttribution: manifest?.sources.attribution ?? [],
+    });
+    map.addControl(ctl, "bottom-left");
+    return () => {
+      // map.remove() (unmount) already detached it; removing twice throws inside MapLibre
+      if (mapRef.current === map && map.hasControl(ctl)) map.removeControl(ctl);
+    };
+  }, [manifest]);
+
+  return <div ref={el} className="map" />;
+}

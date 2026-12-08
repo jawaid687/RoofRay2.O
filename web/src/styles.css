@@ -1,0 +1,291 @@
+:root {
+  --bg: #11131a;
+  --panel: rgba(17, 19, 26, 0.92);
+  --line: #2a2e3a;
+  --text: #e8e9ee;
+  --muted: #9aa0ad;
+  --accent: #f5a524;
+  --warn: #ffb347;
+  --err: #ff6b6b;
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--bg);
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+}
+.app {
+  position: relative;
+  height: 100%;
+}
+.map {
+  position: absolute;
+  inset: 0;
+}
+
+.panel {
+  position: absolute;
+  top: 12px;
+  bottom: 12px; /* width + left: Panel.tsx PANEL_WIDTH_PX / PANEL_MARGIN_PX */
+  overflow-y: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  backdrop-filter: blur(6px);
+  display: flex;
+  flex-direction: column;
+  z-index: 2;
+}
+.panel section {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.panel h2 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.brand {
+  padding: 14px 14px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.brand h1 {
+  margin: 0;
+  font-size: 20px;
+  letter-spacing: -0.01em;
+}
+.tagline {
+  color: var(--muted);
+  font-size: 12px;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+  flex-wrap: wrap;
+}
+.meta {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 4px;
+}
+
+select,
+input[type="date"],
+button {
+  font: inherit;
+  color: var(--text);
+  background: #1b1e28;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+button {
+  cursor: pointer;
+}
+button:hover:not(:disabled) {
+  border-color: #4a5063;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+input[type="date"] {
+  color-scheme: dark;
+}
+
+.badge {
+  background: #5b2a86;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 3px 7px;
+  border-radius: 4px;
+}
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  margin-left: auto;
+}
+.seg button {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 5px 9px;
+}
+.seg button.on {
+  background: var(--accent);
+  color: #1a1200;
+  font-weight: 600;
+}
+.seg.wide {
+  display: flex;
+  margin: 0 0 8px;
+}
+.seg.wide button {
+  flex: 1;
+  font-size: 12px;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+  cursor: pointer;
+}
+.check input {
+  accent-color: var(--accent);
+}
+.legend {
+  margin-top: 10px;
+}
+.legend-title {
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.legend-bar {
+  height: 10px;
+  border-radius: 3px;
+}
+.legend-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.clock {
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.tz {
+  color: var(--muted);
+  font-size: 12px;
+}
+.quick {
+  display: flex;
+  gap: 6px;
+  margin: 6px 0;
+}
+.quick button {
+  flex: 1;
+  font-size: 12px;
+  padding: 4px;
+}
+.slider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+}
+.slider span {
+  width: 34px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.slider input {
+  flex: 1;
+  accent-color: var(--accent);
+}
+.play {
+  min-width: 90px;
+  font-weight: 600;
+}
+.progress {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--accent);
+}
+
+.sunrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+.sundial {
+  width: 128px;
+  height: 128px;
+  flex: none;
+}
+.dial-horizon {
+  fill: #161a24;
+  stroke: #3a4050;
+}
+.dial-ring {
+  fill: none;
+  stroke: #2a2f3c;
+  stroke-dasharray: 2 3;
+}
+.dial-label {
+  fill: var(--muted);
+  font-size: 10px;
+  text-anchor: middle;
+}
+.dial-path {
+  fill: none;
+  stroke: #f5a52488;
+  stroke-width: 1.5;
+}
+.dial-ray {
+  stroke: #f5a524aa;
+  stroke-width: 1;
+}
+.dial-sun {
+  fill: #ffd23f;
+  stroke: #fff6;
+}
+.sunstats {
+  font-size: 13px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+}
+.muted {
+  color: var(--muted);
+}
+.warn {
+  color: var(--warn);
+}
+
+.status {
+  margin-top: auto;
+  padding: 10px 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.status.error {
+  color: var(--err);
+}
+
+.deck-tooltip {
+  white-space: pre-line;
+  font-size: 12px !important;
+  border-radius: 6px;
+}
+.maplibregl-ctrl-attrib {
+  font-size: 10px;
+}

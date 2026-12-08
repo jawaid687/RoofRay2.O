@@ -238,3 +238,49 @@ Two-axis review (standards + spec) of `0fe6af2..0ff8758`. No hard violations. Fi
 ### Open / blocked
 
 Unchanged: Earth Engine auth (user action), tippecanoe/GDAL (sudo, not blocking), area bboxes, `fuse.default_floors` TO_VERIFY, PVGIS DNI review, CUDA toolkit (GPU backend deferred).
+
+## Checkpoint 6 — 2026-12-09 (Day 4 done: map UI + shadow simulator, checked in a real browser)
+
+### Done
+
+- **`map/tiles.ts`:** z15 key → lon/lat bounds (same math as `roofray/tiles.py`), for the heatmap/ground `BitmapLayer`s.
+- **`shade/simulator.ts`:** `daySchedule` (daylight frames every 5 min, weight 5/60 h), `yearSchedule` (every day at one Dhaka clock time, night frames kept, weight 1 day), and `Player`: feeds a schedule to the worker one awaited frame at a time. Pause lets the frame in flight finish and count; a later play waits for the old loop, so nothing is counted twice or skipped. Play after the end starts over with reset hours. A worker failure stops playback and reports the error.
+- **`state/store.ts`** (zustand) + **`state/effects.ts`**: area list → `?area=` or the first one; manifest + buildings per area; `useShadowController` owns the worker + Player. When not playing, scrubbing sends weight-0 frames, coalesced so only the latest is sent. Play builds the schedule for (mode, date | time) and turns the sun-hours layer on.
+- **`map/MapView.tsx`:** MapLibre + Esri World Imagery, deck.gl `MapboxOverlay` **overlaid** (see LESSONS), heatmap + ground PNG `BitmapLayer`s per tile, sun-hours `BitmapLayer` (`ImageData` from the worker image), ground shadows, buildings `GeoJsonLayer` (3D: extruded, coloured by `kwh_m2_yr_mean` on the manifest ramp, grey outside the area; 2D: outlines plus a near-transparent pickable fill over the heatmap), roof shadows at z = roof height (+5 cm, with an extra polygon offset), hover tooltip, area fit leaving room for the panel, a single attribution control (Esri + `manifest.sources.attribution`).
+- **`ui/Panel.tsx`, `ui/SunDial.tsx`:** area switcher, **SYNTHETIC** badge, 2D/3D, layer toggles + legends (`cssGradient`; live legend 0 → total h or days), simulator (day/year, date, time and day sliders, quick jumps 21 Mar / 21 Jun / 23 Sep / 21 Dec, play/pause, speed 4/10/24/max fps, progress), sky compass with the day's sun path, alt/az, "sun near horizon", frame ms, status/error footer.
+- **`web/scripts/browser-check.mjs`:** headless Chrome over CDP (no new deps). In dev, `__roofray` (store) and `__roofrayMap` are on `globalThis` for these checks; `web/scripts/steps-day.json` is an example scenario.
+
+### Measured / verified in the browser (headless Chrome, SwiftShader, demo area)
+
+| Check                                    | Result                                                             |
+| ---------------------------------------- | ------------------------------------------------------------------ |
+| Day mode 21 Mar, max speed               | 145 frames, total **12.08 h** (= node checkpoint 4), no errors     |
+| Year mode 07:00, pause at 31 then resume | **365 frames, total 365 days** (no double count)                   |
+| 21 Mar 09:00 frame                       | alt 39.2°, az 110.7°, 55 ground + 250 roof shadow pieces, 41 ms    |
+| 21 Dec 15:00                             | shadows point NE (sun az 227°) in 2D; roof shadows visible in 3D   |
+| pytest / vitest / tsc / `vite build`     | **71** / **61 passed, 1 skipped (bench)** / clean / OK (2.3 MB JS) |
+
+### Code review fixes (standards + spec, same checkpoint)
+
+- `Player.load()` during an in-flight frame let the old loop overwrite `next = 0`, so the new schedule skipped its first frames. The loop now checks that its schedule is still current before advancing (test fails without the fix).
+- Scrub frames carry the manifest they were computed for; a late frame from the previous area is dropped.
+- `useTileImages` reports tile-URL failures to the status footer.
+- Live legend labels come from `hoursFor` (the mode/time the accumulation was built with), not the current controls: switching mode after a run no longer mislabels hours as days.
+- 2D roof shadows are flat (z dropped): under perspective, z = h_B shifted them off the outlines.
+- `dhakaParts` (UTC → Dhaka) moved to `solarPosition.ts`, tested across the UTC date line; `DAY_STEP_MIN` used by the slider and the default time; panel width has one source (`Panel.tsx` `PANEL_OFFSET_PX`); `dataSource` lives in `data/instance.ts`; one `shadowLayer()` builder; wall `material` commented as tint only (rule 1).
+- Tile bounds parity fixture `web/src/__fixtures__/tiles.json` (23 tiles over the pilot areas, from `roofray.web_fixtures` `tile_samples`), 1e-12°.
+- `browser-check.mjs`: every CDP call rejects on socket close/error, Chrome exit or a 60 s timeout, and the run exits 1.
+- Not changed: `Panel` subscribes to the whole store (it shows per-frame values anyway); store/effects/React components still have no unit tests (covered by the browser scenario); year-mode play always runs day 1 → 365 (spec).
+- After the fixes: vitest **65 passed**, 1 skipped; browser re-check day 145 frames / 12.08 h, year 365 / 365, legend correct after a mode switch.
+
+### Not done yet (resume here — Day 5)
+
+1. **Roof analysis:** building click → `dataSource.chunk(area, id)` → roof cell heatmap layer, usable area, shading loss, max panels (`roof/`).
+2. **TS energy model** (Perez, IAM, Faiman, losses) with the < 0.5 % parity fixture (`energy/`, in a worker).
+3. Layout engine + presets, panel catalogue (PLAN Day 5).
+4. Small UI follow-ups: the panel scrolls at ≤ 820 px window height; the JS bundle is 2.3 MB (code-split deck/maplibre later); progress shows one frame fewer than counted right after a pause (the in-flight frame counts but isn't drawn, on purpose, so a late frame can't undo a scrub).
+5. 1,964 → 1,965 patch count on the new machine: still not investigated.
+
+### Open / blocked
+
+Unchanged: Earth Engine auth (user action), tippecanoe/GDAL (sudo, not blocking), area bboxes, `fuse.default_floors` TO_VERIFY, PVGIS DNI review, CUDA toolkit (GPU backend deferred).

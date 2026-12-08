@@ -1,0 +1,28 @@
+[
+  { "wait": 6000 },
+  {
+    "eval": "(() => { const s = __roofray.getState(); s.set({ doy: 80, minute: 9*60, year: 2026 }); return [s.workerReady, s.manifest && s.manifest.area]; })()"
+  },
+  { "wait": 2500 },
+  {
+    "eval": "(() => { const f = __roofray.getState().frame; return f && { alt: f.sun.altitude, az: f.sun.azimuth, ground: f.ground.length, roofs: f.roofs.length, ms: f.ms }; })()"
+  },
+  { "shot": "3d-0900" },
+  {
+    "eval": "(() => { __roofray.getState().set({ view: '2d' }); return 1; })()"
+  },
+  { "wait": 2500 },
+  { "shot": "2d-0900" },
+  {
+    "eval": "(() => { __roofray.getState().set({ speed: 0 }); document.querySelector('.play').click(); return 1; })()"
+  },
+  { "wait": 12000 },
+  {
+    "eval": "(() => { const s = __roofray.getState(); return { playing: s.playing, progress: s.progress, total: s.hours && s.hours.total, frames: s.hours && s.hours.frames, minute: s.minute, err: s.error }; })()"
+  },
+  {
+    "eval": "(() => { const s = __roofray.getState(); s.set({ layers: { ...s.layers, heatmap: false, shadows: false } }); return 1; })()"
+  },
+  { "wait": 1500 },
+  { "shot": "2d-dayhours" }
+]

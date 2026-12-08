@@ -131,3 +131,18 @@ export function dayOfYear(year: number, month: number, day: number): number {
     ) + 1
   );
 }
+
+/** UTC ms → Asia/Dhaka { year, doy, minute } (inverse of `dhakaToUtcMs`). */
+export function dhakaParts(utcMs: number): {
+  year: number;
+  doy: number;
+  minute: number;
+} {
+  const d = new Date(utcMs + DHAKA_UTC_OFFSET_MIN * 60000);
+  const year = d.getUTCFullYear();
+  return {
+    year,
+    doy: dayOfYear(year, d.getUTCMonth() + 1, d.getUTCDate()),
+    minute: d.getUTCHours() * 60 + d.getUTCMinutes(),
+  };
+}

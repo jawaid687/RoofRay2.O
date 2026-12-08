@@ -4,6 +4,7 @@
 
 - `solar_position.json`: pvlib SPA (nrel_numpy) apparent zenith/azimuth for Dhaka over a year → TS NOAA < 0.05°.
 - `colormap.json`: Python `colorize` RGBA for each `shared/colormaps.json` ramp → TS colormap identical.
+- `tiles.json`: `tiles.tile_bounds_lonlat` for z15 keys across the Dhaka pilot areas → TS `map/tiles.ts` identical.
 - `container.bin` + `container.json`: a roofray-bin container written by `export/binary.py` and the values the TS
   reader must decode (all allowed dtypes, multi-dim shapes, a misaligned float64).
 """
@@ -67,10 +68,23 @@ def colormap_samples() -> dict:
     return {"lo": 0.0, "hi": 100.0, "values": [None if v != v else v for v in values], "rgba": out}
 
 
+def tile_samples() -> dict:
+    """Pipeline z15 tile bounds for every area config's tiles (+ the world tile) → TS tile math parity."""
+    from roofray.config import AREAS
+    from roofray.tiles import parse_tile_key, tile_bounds_lonlat, tile_key, tiles_for_bbox
+
+    keys = {"0_0_0"}
+    for name in AREAS:
+        a = load_area(name)
+        keys.update(tile_key(*t) for t in tiles_for_bbox(a.bbox_wgs84, a.tile_zoom))
+    return {k: list(tile_bounds_lonlat(*parse_tile_key(k))) for k in sorted(keys)}
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "solar_position.json").write_text(json.dumps(solar_position(), separators=(",", ":")))
     (OUT / "colormap.json").write_text(json.dumps(colormap_samples(), separators=(",", ":")))
+    (OUT / "tiles.json").write_text(json.dumps(tile_samples(), indent=1))
     data, expect = container()
     (OUT / "container.bin").write_bytes(data)
     (OUT / "container.json").write_text(json.dumps(expect, ensure_ascii=False))

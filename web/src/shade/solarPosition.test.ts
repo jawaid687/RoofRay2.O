@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   dayOfYear,
+  dhakaParts,
   dhakaToUtcMs,
   monthDay,
   sunPosition,
@@ -81,5 +82,19 @@ describe("Dhaka time helpers", () => {
   it("day of year round trip", () => {
     expect(dayOfYear(2026, 12, 31)).toBe(365);
     expect(monthDay(2026, dayOfYear(2026, 3, 21))).toEqual([3, 21]);
+  });
+});
+
+describe("dhakaParts", () => {
+  it("inverts dhakaToUtcMs, including across the UTC date line", () => {
+    for (const [y, m, d, min] of [
+      [2026, 3, 21, 9 * 60],
+      [2026, 12, 31, 23 * 60 + 55], // 17:55 UTC same day
+      [2027, 1, 1, 2 * 60], // 20:00 UTC on 31 Dec 2026
+      [2028, 2, 29, 0],
+    ]) {
+      const p = dhakaParts(dhakaToUtcMs(y, m, d, min));
+      expect(p).toEqual({ year: y, doy: dayOfYear(y, m, d), minute: min });
+    }
   });
 });

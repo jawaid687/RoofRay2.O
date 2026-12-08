@@ -71,17 +71,17 @@ Backend selection: `shade.backend.get()` → CUDA if `numba.cuda.is_available()`
 
 ## Web (`web/src/`)
 
-| Module     | Responsibility                                                                                                                           |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `data/`    | `DataSource` interface; `StaticDataSource(baseUrl)` now, `ApiDataSource` later. Chunk decode to typed arrays                             |
-| `map/`     | MapLibre + deck.gl `MapboxOverlay` (interleaved); satellite basemap; extruded buildings; 2D (pitch 0) ↔ 3D                               |
-| `shade/`   | NOAA solar position; shadow polygon generator (Web Worker); simulator controller (day/year modes, speeds); sun-hours accumulation canvas |
-| `roof/`    | Selected building state, roof cell heatmap layer, roof stats                                                                             |
-| `layout/`  | Usable polygon, row pitch, candidate grid, presets, edit-mode operations + undo stack                                                    |
-| `energy/`  | TS port of the irradiance model over the area sun table (runs in worker)                                                                 |
-| `finance/` | Cash-flow model, metrics, CO₂                                                                                                            |
-| `state/`   | zustand store; URL ⇄ state sync                                                                                                          |
-| `ui/`      | Panels, dashboard, charts, assumptions panel                                                                                             |
+| Module     | Responsibility                                                                                                                                                         |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `data/`    | `DataSource` interface; `StaticDataSource(baseUrl)` now, `ApiDataSource` later. Chunk decode to typed arrays                                                           |
+| `map/`     | MapLibre + deck.gl `MapboxOverlay` (overlaid: deck 9.4 interleaved needs MapLibre's removed `map.transform`); satellite basemap; extruded buildings; 2D (pitch 0) ↔ 3D |
+| `shade/`   | NOAA solar position; shadow polygon generator (Web Worker); simulator controller (day/year modes, speeds); sun-hours accumulation canvas                               |
+| `roof/`    | Selected building state, roof cell heatmap layer, roof stats                                                                                                           |
+| `layout/`  | Usable polygon, row pitch, candidate grid, presets, edit-mode operations + undo stack                                                                                  |
+| `energy/`  | TS port of the irradiance model over the area sun table (runs in worker)                                                                                               |
+| `finance/` | Cash-flow model, metrics, CO₂                                                                                                                                          |
+| `state/`   | zustand store; URL ⇄ state sync                                                                                                                                        |
+| `ui/`      | Panels, dashboard, charts, assumptions panel                                                                                                                           |
 
 Libraries: `maplibre-gl`, `@deck.gl/*`, `pmtiles`, `clipper2-ts` + `earcut` (shadow booleans and convex pieces, see SHADE_ENGINE §8), `zustand`, `comlink` (workers), a light chart lib.
 
