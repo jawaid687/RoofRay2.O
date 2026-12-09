@@ -4,6 +4,7 @@
  * south-facing row really runs east–west (UTM grid north is ~1° off true north at Dhaka; SHADE_ENGINE §2).
  */
 import type { Container } from "../data/bin";
+import { unshadedPoa, type AnnualTerms } from "../energy/model";
 import type { Utm } from "../geo/utm";
 import {
   polygonArea,
@@ -39,7 +40,7 @@ export interface Roof {
   words: number;
   vis: Uint32Array; // [n_cells·words]
   svf: Uint8Array; // SVF_h × 255
-  kwh: Float32Array; // annual POA at the default tilt, kWh/m²
+  kwh: Float32Array; // annual POA at the default tilt, kWh/m² (pipeline; `cellPoa` gives any orientation)
   loss: Float32Array; // shading loss at the default tilt, 0–1
   monthly: Float32Array; // [n_cells·12]
   cx: Float64Array; // cell centres, local metres (E)
@@ -137,22 +138,54 @@ export function cellCornersLonLat(c: Container, utm: Utm): Float64Array {
   return out;
 }
 
+/** Per-cell annual POA and shading loss, for one orientation. */
+export interface CellPoa {
+  kwh: Float32Array; // kWh/m²
+  loss: Float32Array; // 1 − POA / unshaded POA, 0–1
+}
+
+/**
+ * Every cell's annual POA and shading loss at the orientation of `t`: the panel model (`panelDc`) applied to a
+ * single cell, so the heatmap and roof stats follow the tilt/azimuth the panels use. At the default orientation it
+ * reproduces the chunk's `kwh_m2_yr` and `shading_loss` (tested).
+ */
+export function cellPoa(r: Roof, t: AnnualTerms): CellPoa {
+  const kwh = new Float32Array(r.nCells);
+  const loss = new Float32Array(r.nCells);
+  const unshaded = unshadedPoa(t);
+  for (let k = 0; k < r.nCells; k++) {
+    let poa = (r.svf[k] / 255) * t.D + t.G;
+    const base = k * r.words;
+    for (let w = 0; w < r.words; w++) {
+      let word = r.vis[base + w];
+      while (word !== 0) {
+        const p = (w << 5) + 31 - Math.clz32(word & -word); // lowest set bit
+        if (p < r.nPatches) poa += t.S[p];
+        word &= word - 1;
+      }
+    }
+    kwh[k] = poa;
+    loss[k] = unshaded > 0 ? Math.max(0, 1 - poa / unshaded) : 0;
+  }
+  return { kwh, loss };
+}
+
 export interface RoofStats {
   roofAreaM2: number; // n_cells × cell area
   usableAreaM2: number; // all parts, courtyards excluded
-  meanKwhM2: number; // default tilt, unweighted cell mean
+  meanKwhM2: number; // at the given orientation, unweighted cell mean
   shadingLossMean: number;
   shadingLossP90: number;
 }
 
-export function roofStats(r: Roof): RoofStats {
+export function roofStats(r: Roof, c: CellPoa): RoofStats {
   let kwh = 0;
   let loss = 0;
   for (let k = 0; k < r.nCells; k++) {
-    kwh += r.kwh[k];
-    loss += r.loss[k];
+    kwh += c.kwh[k];
+    loss += c.loss[k];
   }
-  const sorted = Float32Array.from(r.loss).sort();
+  const sorted = Float32Array.from(c.loss).sort();
   return {
     roofAreaM2: r.nCells * r.cellM * r.cellM,
     usableAreaM2: polygonArea(r.usable),

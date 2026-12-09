@@ -149,3 +149,8 @@ Newest last. Keep entries short.
 
 - **What:** `layout.pitch_date` / `layout.pitch_hours` were added and FINANCE_MODEL said the pitch suns came from them, but the code took suns from callers and tests passed hand-made ones, so the reported pitch (3.25 m) wasn't the spec's (3.36 m).
 - **Rule:** every new assumption key gets a reader and a test that goes through that reader in the same commit (`grep` the key in code before committing).
+
+### 2026-12-09 — Commit message claimed a test that was never written (found by code review)
+
+- **What:** the review-fix commit `e02bb71` and its summary listed "Best ROI exact-threshold tests", but the only Best ROI test checked `≤ 0.15` with a typed-in number; nothing placed a panel at or just above the limit. The claim was written from the plan of the fix, not from the diff.
+- **Rule:** before writing a commit message or a report, list each claimed test by name from the diff (`git diff --cached -- '*test*'`), and drop any claim that has no matching test.

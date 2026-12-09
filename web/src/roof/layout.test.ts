@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { A } from "../data/assumptions";
 import { decode } from "../data/bin";
-import { orientation, sunInputs } from "../energy/model";
+import { annualTerms, orientation, sunInputs } from "../energy/model";
 import { Utm } from "../geo/utm";
 import { LocalFrame, type Ring } from "../shade/geometry";
 import panelsJson from "../../../shared/panels.json";
@@ -18,7 +18,7 @@ import {
   type Grid,
   type PanelType,
 } from "./layout";
-import { roofFromChunk, roofStats, type Roof } from "./roof";
+import { cellPoa, roofFromChunk, roofStats, type Roof } from "./roof";
 
 const fx = (f: string) =>
   readFileSync(new URL(`../__fixtures__/${f}`, import.meta.url));
@@ -284,8 +284,9 @@ describe("presets on a half-shaded roof", () => {
     expect(max.nPanels).toBe(set.candidates.length);
     expect(roi.nPanels).toBeGreaterThan(0);
     expect(roi.nPanels).toBeLessThan(max.nPanels);
+    const lim = A("layout.max_shading_loss_best_roi");
     for (const i of roi.chosen)
-      expect(set.candidates[i].shadingLoss).toBeLessThanOrEqual(0.15);
+      expect(set.candidates[i].shadingLoss).toBeLessThanOrEqual(lim);
     // lit-half panels: unshaded POA → loss ≈ 0
     expect(Math.min(...set.candidates.map((c) => c.shadingLoss))).toBeLessThan(
       1e-9
@@ -307,6 +308,24 @@ describe("presets on a half-shaded roof", () => {
     console.log(
       `syn roof: ${set.candidates.length} candidates, max ${max.kwp.toFixed(2)} kWp ${max.energy!.annualAcKwh.toFixed(0)} kWh, roi ${roi.nPanels}, sy ${roi.specificYield.toFixed(0)} kWh/kWp`
     );
+  });
+});
+
+describe("Best ROI cutoff", () => {
+  it("keeps a panel exactly at the limit and drops one just above it", () => {
+    const roof = syntheticRoof();
+    const o = orientation(sun, 22, 180);
+    const set = candidates(roof, sun, o, PERC, []);
+    const lim = A("layout.max_shading_loss_best_roi");
+    const losses = [0, lim, lim + 1e-9, 1];
+    const pinned = {
+      ...set,
+      candidates: losses.map((shadingLoss, i) => ({
+        ...set.candidates[i],
+        shadingLoss,
+      })),
+    };
+    expect(applyPreset(pinned, sun, o, "roi").chosen).toEqual([0, 1]);
   });
 });
 
@@ -335,7 +354,7 @@ describe("real demo chunk → roof", () => {
         )
       ).toBeLessThan(1e-3);
     });
-    const st = roofStats(roof);
+    const st = roofStats(roof, { kwh: roof.kwh, loss: roof.loss });
     expect(st.usableAreaM2).toBeGreaterThan(0);
     expect(st.usableAreaM2).toBeLessThan(st.roofAreaM2);
     expect(st.meanKwhM2).toBeCloseTo(meta.kwh_m2_yr_mean, 2);
@@ -349,7 +368,16 @@ describe("real demo chunk → roof", () => {
       PERC,
       pitchSuns(23.7501, 90.379, 2023)
     );
-    expect(set.rejectedNoCells).toBe(0);
+    // every slot of the grid covers roof cells (none skipped)
+    expect(set.candidates.length).toBe(
+      candidateGrid(
+        roof.usable,
+        PERC,
+        22,
+        180,
+        pitchSuns(23.7501, 90.379, 2023)
+      ).slots.length
+    );
     expect(set.candidates.length).toBeGreaterThan(0);
     for (const c of set.candidates) {
       let mean = 0;
@@ -361,5 +389,29 @@ describe("real demo chunk → roof", () => {
     console.log(
       `demo roof ${roof.id}: ${set.candidates.length} panels, pitch ${set.grid.pitch.toFixed(2)} m`
     );
+  });
+  it("cellPoa at the default orientation reproduces the pipeline's per-cell kWh/m² and shading loss", () => {
+    const t = annualTerms(
+      sun,
+      orientation(sun, A("panel.default_tilt"), A("panel.default_azimuth"))
+    );
+    const c = cellPoa(roof, t);
+    let worstKwh = 0;
+    let worstLoss = 0;
+    for (let k = 0; k < roof.nCells; k++) {
+      worstKwh = Math.max(
+        worstKwh,
+        Math.abs(c.kwh[k] - roof.kwh[k]) / roof.kwh[k]
+      );
+      worstLoss = Math.max(worstLoss, Math.abs(c.loss[k] - roof.loss[k]));
+    }
+    console.log(
+      `cellPoa vs pipeline: kWh rel ${worstKwh.toExponential(2)}, loss abs ${worstLoss.toExponential(2)}`
+    );
+    expect(worstKwh).toBeLessThan(1e-4);
+    expect(worstLoss).toBeLessThan(1e-4);
+    // a steeper tilt changes the numbers (the heatmap follows the slider)
+    const steep = cellPoa(roof, annualTerms(sun, orientation(sun, 40, 180)));
+    expect(steep.kwh[0]).not.toBeCloseTo(c.kwh[0], 0);
   });
 });

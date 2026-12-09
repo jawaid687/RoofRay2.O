@@ -4,6 +4,7 @@
  * rounded to the nearest integer; non-finite → transparent. Legends and the baked PNGs therefore match.
  */
 import ramps from "../../../shared/colormaps.json";
+import { A } from "../data/assumptions";
 
 export type ColormapName = keyof typeof ramps;
 type Stop = { t: number; rgb: [number, number, number] };
@@ -55,3 +56,7 @@ export function cssGradient(
   );
   return `linear-gradient(${direction}, ${stops.join(", ")})`;
 }
+
+/** Best ROI shading-loss limit; the `shading_loss` ramp spans [0, 2 × limit] so the limit sits at mid-ramp. */
+export const ROI_LOSS_LIMIT = A("layout.max_shading_loss_best_roi");
+export const SHADING_LOSS_DOMAIN: [number, number] = [0, 2 * ROI_LOSS_LIMIT];

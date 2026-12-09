@@ -11,7 +11,7 @@ import {
 } from "../roof/analysis";
 import type { Preset } from "../roof/layout";
 import { useStore } from "../state/store";
-import { cssGradient } from "./colormap";
+import { cssGradient, ROI_LOSS_LIMIT, SHADING_LOSS_DOMAIN } from "./colormap";
 
 const PRESETS: [Preset, string][] = [
   ["max", "Max capacity"],
@@ -19,7 +19,8 @@ const PRESETS: [Preset, string][] = [
   ["match", "Match kWh"],
 ];
 const MONTHS = "JFMAMJJASOND";
-const ROI_LIMIT = A("layout.max_shading_loss_best_roi");
+const [TILT_MIN, TILT_MAX] = A<[number, number]>("panel.tilt_range");
+const [AZ_MIN, AZ_MAX] = A<[number, number]>("panel.azimuth_range");
 
 const pct = (v: number) => `${(v * 100).toFixed(1)} %`;
 const kwh = (v: number) => `${Math.round(v).toLocaleString()} kWh`;
@@ -107,8 +108,8 @@ export function RoofPanel() {
         <span>Tilt {params.tilt}°</span>
         <input
           type="range"
-          min={0}
-          max={40}
+          min={TILT_MIN}
+          max={TILT_MAX}
           step={1}
           value={params.tilt}
           onChange={(e) => setParams({ tilt: Number(e.target.value) })}
@@ -118,8 +119,8 @@ export function RoofPanel() {
         <span>Azimuth {params.azimuth}°</span>
         <input
           type="range"
-          min={90}
-          max={270}
+          min={AZ_MIN}
+          max={AZ_MAX}
           step={5}
           value={params.azimuth}
           onChange={(e) => setParams({ azimuth: Number(e.target.value) })}
@@ -136,7 +137,7 @@ export function RoofPanel() {
             }
             title={
               p === "roi"
-                ? `panels with shading loss ≤ ${pct(ROI_LIMIT)}`
+                ? `panels with shading loss ≤ ${pct(ROI_LOSS_LIMIT)}`
                 : p === "match"
                   ? "enter a target below"
                   : ""
@@ -237,7 +238,8 @@ export function RoofPanel() {
             <MonthlyBars values={cur.monthlyAcKwh} />
             <div className="legend">
               <div className="legend-title">
-                Panel shading loss (Best ROI limit {pct(ROI_LIMIT)} at mid-bar)
+                Panel shading loss (Best ROI limit {pct(ROI_LOSS_LIMIT)} at
+                mid-bar)
               </div>
               <div
                 className="legend-bar"
@@ -245,7 +247,7 @@ export function RoofPanel() {
               />
               <div className="legend-ticks">
                 <span>0 %</span>
-                <span>{pct(2 * ROI_LIMIT)}+</span>
+                <span>{pct(SHADING_LOSS_DOMAIN[1])}+</span>
               </div>
             </div>
           </div>

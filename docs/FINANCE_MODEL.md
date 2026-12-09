@@ -15,6 +15,8 @@ Each entry also has `price_bdt_per_w`, `source`, `retrieved`.
 
 **"Next best"**: rank types by the user's chosen metric (IRR default; or annual kWh, or upfront cost) for the current roof and preset; the switcher steps through that ranking.
 
+Until IRR exists (Day 6) the ranking is by annual AC kWh, with two rules (`roof/analysis.ts` `rankOptions`): types that fit no panel go last, and for **Match kWh** the types that meet the target come first, smallest kWp first (every matched system lands near the target, so more kWh only means a bigger, costlier system), then annual kWh. The type selector's default, "Best for this roof" (`auto`), is the top of this ranking.
+
 ## 2. Layout engine (flat roofs)
 
 1. **Usable polygon** = footprint inset by setback (default 1.0 m). Discard slivers < 2 m wide.

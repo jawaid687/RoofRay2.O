@@ -8,11 +8,13 @@
  */
 import { A } from "../data/assumptions";
 import {
+  annualTerms,
   lossFactor,
   inverterAcW,
   panelCells,
   panelDc,
   systemEnergy,
+  unshadedPoa,
   type Orientation,
   type PanelCells,
   type PanelElectrical,
@@ -83,16 +85,22 @@ const fromRow = (a: number, b: number, az: number): Pair => {
   return [a * c + b * s, -a * s + b * c];
 };
 
+/** Calls `fn(p, q)` for every edge p→q of every (implicitly closed) ring; stops early when `fn` returns true. */
+function someEdge(rings: Ring[], fn: (p: Pair, q: Pair) => boolean): boolean {
+  for (const r of rings)
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++)
+      if (fn(r[j], r[i])) return true;
+  return false;
+}
+
 /** Even-odd point-in-polygon over any set of rings (parts and holes alike). */
 function pointInRings(x: number, y: number, rings: Ring[]): boolean {
   let inside = false;
-  for (const r of rings)
-    for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
-      const [xi, yi] = r[i];
-      const [xj, yj] = r[j];
-      if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi)
-        inside = !inside;
-    }
+  someEdge(rings, ([xj, yj], [xi, yi]) => {
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi)
+      inside = !inside;
+    return false;
+  });
   return inside;
 }
 
@@ -139,10 +147,7 @@ export function rectInRings(r: Rect, rings: Ring[]): boolean {
     b0: r.b0 + e,
     b1: r.b1 - e,
   };
-  for (const ring of rings)
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++)
-      if (segmentHitsRect(ring[j], ring[i], inner)) return false;
-  return true;
+  return !someEdge(rings, (p, q) => segmentHitsRect(p, q, inner));
 }
 
 export interface Slot {
@@ -172,9 +177,9 @@ export function candidateGrid(
   panel: Pick<PanelType, "length_m" | "width_m">,
   tilt: number,
   panelAz: number,
-  pitchSunList: Sun[]
+  gapSuns: Sun[]
 ): Grid {
-  const pitch = rowPitch(panel.length_m, tilt, panelAz, pitchSunList);
+  const pitch = rowPitch(panel.length_m, tilt, panelAz, gapSuns);
   const depth = panel.length_m * Math.cos(tilt * RAD);
   const width = panel.width_m;
   const stepA = width + A("layout.panel_gap");
@@ -289,19 +294,6 @@ export interface CandidateSet {
   azimuth: number;
   grid: Grid;
   candidates: Candidate[];
-  rejectedNoCells: number; // slots with no roof cell centre under them (should not happen: usable ⊂ footprint)
-}
-
-/** Unshaded annual POA (v̄ = 1, SVF = 1) for an orientation. */
-export function unshadedPoa(sun: SunInputs, o: Orientation): number {
-  let s = 0;
-  for (let h = 0; h < sun.nHours; h++) {
-    for (let k = 0; k < sun.nSub; k++) {
-      const i = h * sun.nSub + k;
-      s += (sun.patch[i] >= 0 ? o.S[i] : 0) + o.D[i] + o.G[h];
-    }
-  }
-  return s / sun.nSub / 1000;
 }
 
 export function candidates(
@@ -309,26 +301,18 @@ export function candidates(
   sun: SunInputs,
   o: Orientation,
   panel: PanelType,
-  pitchSunList: Sun[],
-  unshaded = unshadedPoa(sun, o)
+  gapSuns: Sun[],
+  unshaded = unshadedPoa(annualTerms(sun, o))
 ): CandidateSet {
-  const grid = candidateGrid(
-    roof.usable,
-    panel,
-    o.tilt,
-    o.azimuth,
-    pitchSunList
-  );
+  const grid = candidateGrid(roof.usable, panel, o.tilt, o.azimuth, gapSuns);
   const under = cellsUnderSlots(roof, grid, o.azimuth);
   const acPerDc = lossFactor(panel) * A("inverter.efficiency");
   const out: Candidate[] = [];
   const slots: Slot[] = [];
-  let rejected = 0;
   grid.slots.forEach((s, i) => {
-    if (under[i].length === 0) {
-      rejected++;
-      return;
-    }
+    // a slot inside the usable area (⊂ footprint) always covers a cell centre, panels being > 1 m on each side;
+    // the guard only keeps `panelCells` (which needs ≥ 1 cell) safe on degenerate input
+    if (under[i].length === 0) return;
     const pc = panelCells(
       roof.vis,
       roof.svf,
@@ -354,7 +338,6 @@ export function candidates(
     azimuth: o.azimuth,
     grid: { ...grid, slots },
     candidates: out,
-    rejectedNoCells: rejected,
   };
 }
 

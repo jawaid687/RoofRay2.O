@@ -6,7 +6,13 @@ import { dataSource } from "../data/instance";
 import type { Manifest } from "../data/source";
 import type { Sun } from "../shade/geometry";
 import { createShadowClient, type ShadowClient } from "../shade/protocol";
-import { createRoofClient, type RoofClient } from "../roof/protocol";
+import type { RoofResult } from "../roof/analysis";
+import {
+  createRoofClient,
+  isCurrent,
+  type RoofClient,
+  type RoofQuery,
+} from "../roof/protocol";
 import {
   daySchedule,
   Player,
@@ -19,6 +25,7 @@ import {
   monthDay,
   sunPosition,
 } from "../shade/solarPosition";
+import { LatestWins } from "./latest";
 import { useStore, type State } from "./store";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -233,75 +240,60 @@ export function useShadowController(): ShadowController {
 
 /**
  * Owns the roof worker. Whenever the area, the selected building or the roof parameters change, analyses the
- * latest request (coalesced: while one is computed only the newest pending one is kept), and drops a result
- * whose area or building is no longer selected (LESSONS: re-validate after await).
+ * latest request (`LatestWins`: while one is computed only the newest pending one is kept), and drops a result
+ * whose area or building is no longer selected.
  */
 export function useRoofController(): void {
-  const ref = useRef<RoofClient | null>(null);
+  const ref = useRef<{
+    client: RoofClient;
+    jobs: LatestWins<RoofQuery, RoofResult>;
+  } | null>(null);
   const set = useStore((s) => s.set);
   const manifest = useStore((s) => s.manifest);
   const selected = useStore((s) => s.selected);
   const params = useStore((s) => s.roofParams);
 
   useEffect(() => {
-    ref.current = createRoofClient();
+    const client = createRoofClient();
+    const jobs = new LatestWins<RoofQuery, RoofResult>(
+      (q) => client.analyze(q),
+      {
+        onResult(q, roof) {
+          const now = useStore.getState();
+          if (isCurrent(q, now.manifest?.area, now.selected))
+            set({ roof, error: null });
+        },
+        onError(q, e) {
+          if (useStore.getState().selected === q.building)
+            set({ error: `roof ${q.building}: ${errText(e)}` });
+        },
+        onBusy: (roofBusy) => set({ roofBusy }),
+      }
+    );
+    ref.current = { client, jobs };
     return () => {
-      ref.current?.terminate();
+      jobs.clear();
+      client.terminate();
       ref.current = null;
     };
-  }, []);
+  }, [set]);
 
   // warm the area's sun table so the first click is fast
   useEffect(() => {
     if (manifest)
-      ref.current
-        ?.init(manifest.area)
+      ref.current?.client
+        .init(manifest.area)
         .catch((e) => set({ error: `roof: ${errText(e)}` }));
   }, [manifest, set]);
 
-  const pending = useRef<{
-    area: string;
-    building: string;
-    params: typeof params;
-  } | null>(null);
-  const inflight = useRef(false);
   useEffect(() => {
-    const client = ref.current;
-    if (!client || !manifest || !selected) {
-      set({ roof: null, roofBusy: false });
+    const jobs = ref.current?.jobs;
+    if (!jobs) return;
+    if (!manifest || !selected) {
+      jobs.clear();
+      set({ roof: null });
       return;
     }
-    pending.current = { area: manifest.area, building: selected, params };
-    if (inflight.current) return;
-    inflight.current = true;
-    set({ roofBusy: true });
-    (async () => {
-      try {
-        while (pending.current) {
-          const req = pending.current;
-          pending.current = null;
-          try {
-            const roof = await client.analyze(
-              req.area,
-              req.building,
-              req.params
-            );
-            const now = useStore.getState();
-            if (
-              now.manifest?.area === req.area &&
-              now.selected === req.building
-            )
-              set({ roof, error: null });
-          } catch (e) {
-            const now = useStore.getState();
-            if (now.selected === req.building)
-              set({ error: `roof ${req.building}: ${errText(e)}` });
-          }
-        }
-      } finally {
-        inflight.current = false;
-        set({ roofBusy: false });
-      }
-    })();
+    jobs.submit({ area: manifest.area, building: selected, params });
   }, [manifest, selected, params, set]);
 }

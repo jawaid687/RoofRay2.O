@@ -66,13 +66,14 @@ Each day ends with something demoable. Acceptance criteria in brackets.
 - [x] TS energy model (Perez, IAM, Faiman, losses) **[parity with Python < 0.5 %]** (measured 2e-16)
 - [x] Layout engine: setback polygon, row pitch, grid offset search, presets (Max / Best ROI / Match kWh)
 - [x] Panel catalogue switcher + "next best" (ranked by annual kWh until IRR exists, Day 6)
+- Pulled forward from Day 6 (needed to use the Day 5 presets): global tilt/azimuth sliders, the annual target for Match kWh, per-panel shading-loss colours, monthly CSS bars, and a "Best for this roof" panel default. Day 6 still owns the 12-monthly kWh input, the chart polish and edit mode.
 
 ### Day 6 — Finance + edit mode
 
 - [ ] Finance engine + dashboard (kWp, kWh/yr, cost, payback, NPV, IRR, LCOE, CO₂) + Assumptions panel
-- [ ] kWh input (annual or 12 monthly values)
-- [ ] Monthly generation chart
-- [ ] Edit mode: snap, add/delete/drag, multi-select, global tilt/azimuth, per-panel shading color, live recompute, undo/redo, reset
+- [ ] kWh input (annual or 12 monthly values) — annual Match target done on Day 5; 12 monthly values left
+- [ ] Monthly generation chart — plain CSS bars done on Day 5
+- [ ] Edit mode: snap, add/delete/drag, multi-select, global tilt/azimuth, per-panel shading color, live recompute, undo/redo, reset — global tilt/azimuth sliders and per-panel colours done on Day 5
 - [ ] Verify Bangladesh tariff / net-metering / emission factor / prices; fill `assumptions.json` sources
 
 ### Day 7 — Polish + pitch

@@ -18,12 +18,15 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { BBox, BuildingFeature, Manifest } from "../data/source";
-import { A } from "../data/assumptions";
 import { dataSource } from "../data/instance";
 import type { PanelShape, RoofResult } from "../roof/analysis";
 import { useStore } from "../state/store";
 import { PANEL_OFFSET_PX } from "../ui/Panel";
-import { colorAt, type ColormapName } from "../ui/colormap";
+import {
+  colorAt,
+  SHADING_LOSS_DOMAIN,
+  type ColormapName,
+} from "../ui/colormap";
 import { tileKeyBounds } from "./tiles";
 
 maplibregl.setWorkerUrl(maplibreWorkerUrl);
@@ -61,8 +64,12 @@ const ROOF_CELLS_LIFT_M = 0.03; // selected roof: cell heatmap just above the ro
 const PANEL_LIFT_M = 0.3; // panels drawn flat at about rack height (the tilt is not drawn)
 const UNCHOSEN_RGBA: [number, number, number, number] = [255, 255, 255, 40];
 const SELECTED_RGBA: [number, number, number, number] = [80, 200, 255, 255];
-/** Panel colour domain: [0, 2 × Best ROI limit], so the limit sits at mid-ramp (colormaps.json shading_loss). */
-const LOSS_HI = 2 * A("layout.max_shading_loss_best_roi");
+/** Deck polygon offset that pulls a flat roof-top layer in front of the roof it lies on (draw order kept). */
+const onRoofTop = ({
+  layerIndex,
+}: {
+  layerIndex: number;
+}): [number, number] => [0, -layerIndex * 100 - ROOF_SHADOW_DEPTH_OFFSET];
 
 interface CellDatum {
   polygon: number[][];
@@ -79,6 +86,61 @@ function roofCells(r: RoofResult, z: number): CellDatum[] {
     out.push({ polygon: poly, kwh: kwh[k] });
   }
   return out;
+}
+
+/**
+ * The selected roof: `surface` = cell heatmap and usable outline just above the roof top (drawn before the roof
+ * shadows, so the shadows show on it); `panels` = panels at rack height, coloured by shading loss (unchosen
+ * candidates faint), drawn last.
+ */
+function roofLayers(
+  r: RoofResult,
+  manifest: Manifest,
+  is3d: boolean
+): { surface: Layer[]; panels: Layer } {
+  const zCells = is3d ? r.heightM + ROOF_CELLS_LIFT_M : 0;
+  const zPanels = is3d ? r.heightM + PANEL_LIFT_M : 0;
+  const [lo, hi] = manifest.legend.kwh_m2_yr;
+  const ramp = manifest.colormaps.heatmap as ColormapName;
+  const [lossLo, lossHi] = SHADING_LOSS_DOMAIN;
+  const surface = [
+    new SolidPolygonLayer<CellDatum>({
+      id: "roof-cells",
+      data: roofCells(r, zCells),
+      getPolygon: (d) => d.polygon as [number, number, number][],
+      getFillColor: (d) => colorAt(ramp, d.kwh, lo, hi),
+      parameters: FLAT,
+      getPolygonOffset: onRoofTop,
+    }),
+    new PathLayer<[number, number][]>({
+      id: "roof-usable",
+      data: r.usable,
+      getPath: (ring) =>
+        [...ring, ring[0]].map(([x, y]) => [x, y, zCells]) as [
+          number,
+          number,
+          number,
+        ][],
+      getColor: [255, 255, 255, 230],
+      getWidth: 2,
+      widthUnits: "pixels",
+      parameters: FLAT,
+    }),
+  ];
+  const panels = new SolidPolygonLayer<PanelShape>({
+    id: "roof-panels",
+    data: r.panels,
+    getPolygon: (p) =>
+      p.ring.map(([x, y]) => [x, y, zPanels]) as [number, number, number][],
+    getFillColor: (p) =>
+      p.chosen
+        ? colorAt("shading_loss", p.shadingLoss, lossLo, lossHi)
+        : UNCHOSEN_RGBA,
+    pickable: true,
+    parameters: FLAT,
+    getPolygonOffset: onRoofTop,
+  });
+  return { surface, panels };
 }
 
 /** Computed shadow polygons (lon/lat rings, optional z) as a translucent fill. */
@@ -333,39 +395,9 @@ export function MapView() {
         })
       );
     }
-    const shownRoof = roof && roof.id === selected ? roof : null;
-    if (shownRoof) {
-      const z = is3d ? shownRoof.heightM + ROOF_CELLS_LIFT_M : 0;
-      const [lo, hi] = manifest.legend.kwh_m2_yr;
-      const ramp = manifest.colormaps.heatmap as ColormapName;
-      out.push(
-        new SolidPolygonLayer<CellDatum>({
-          id: "roof-cells",
-          data: roofCells(shownRoof, z),
-          getPolygon: (d) => d.polygon as [number, number, number][],
-          getFillColor: (d) => colorAt(ramp, d.kwh, lo, hi),
-          parameters: FLAT,
-          getPolygonOffset: ({ layerIndex }) => [
-            0,
-            -layerIndex * 100 - ROOF_SHADOW_DEPTH_OFFSET,
-          ],
-        }),
-        new PathLayer<[number, number][]>({
-          id: "roof-usable",
-          data: shownRoof.usable,
-          getPath: (r) =>
-            [...r, r[0]].map(([x, y]) => [x, y, z]) as [
-              number,
-              number,
-              number,
-            ][],
-          getColor: [255, 255, 255, 230],
-          getWidth: 2,
-          widthUnits: "pixels",
-          parameters: FLAT,
-        })
-      );
-    }
+    const roofShown =
+      roof && roof.id === selected ? roofLayers(roof, manifest, is3d) : null;
+    if (roofShown) out.push(...roofShown.surface);
     if (frame && layers.shadows && frame.roofs.length) {
       // 3D: at the roof height (+ lift); 2D: flat buildings, so flat shadows (z would shift them under perspective)
       const roofPolys = frame.roofs.flatMap((r) =>
@@ -377,34 +409,9 @@ export function MapView() {
           )
         )
       );
-      out.push(
-        shadowLayer("roof-shadows", roofPolys, ({ layerIndex }) => [
-          0,
-          -layerIndex * 100 - ROOF_SHADOW_DEPTH_OFFSET,
-        ])
-      );
+      out.push(shadowLayer("roof-shadows", roofPolys, onRoofTop));
     }
-    if (shownRoof) {
-      const z = is3d ? shownRoof.heightM + PANEL_LIFT_M : 0;
-      out.push(
-        new SolidPolygonLayer<PanelShape>({
-          id: "roof-panels",
-          data: shownRoof.panels,
-          getPolygon: (p) =>
-            p.ring.map(([x, y]) => [x, y, z]) as [number, number, number][],
-          getFillColor: (p) =>
-            p.chosen
-              ? colorAt("shading_loss", p.shadingLoss, 0, LOSS_HI)
-              : UNCHOSEN_RGBA,
-          pickable: true,
-          parameters: FLAT,
-          getPolygonOffset: ({ layerIndex }) => [
-            0,
-            -layerIndex * 100 - ROOF_SHADOW_DEPTH_OFFSET,
-          ],
-        })
-      );
-    }
+    if (roofShown) out.push(roofShown.panels);
     return out;
   }, [
     manifest,

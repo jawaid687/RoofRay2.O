@@ -2,15 +2,23 @@
 import { RpcClient, type WorkerLike } from "../worker/rpc";
 import type { RoofParams, RoofResult } from "./analysis";
 
+/** One roof analysis: which building of which area, with which parameters. */
+export interface RoofQuery {
+  area: string;
+  building: string;
+  params: RoofParams;
+}
+
+/** Is a finished query still what the user is looking at (same area and building)? */
+export const isCurrent = (
+  q: RoofQuery,
+  area: string | undefined,
+  building: string | null
+): boolean => q.area === area && q.building === building;
+
 export type RoofRequest =
   | { type: "init"; id: number; area: string }
-  | {
-      type: "analyze";
-      id: number;
-      area: string;
-      building: string;
-      params: RoofParams;
-    };
+  | ({ type: "analyze"; id: number } & RoofQuery);
 
 export type RoofResponse =
   | { type: "ready"; id: number }
@@ -27,9 +35,9 @@ export class RoofClient {
   init(area: string) {
     return this.rpc.call<"ready">({ type: "init", area });
   }
-  analyze(area: string, building: string, params: RoofParams) {
+  analyze(q: RoofQuery) {
     return this.rpc
-      .call<"result">({ type: "analyze", area, building, params })
+      .call<"result">({ type: "analyze", ...q })
       .then((r) => r.result);
   }
   terminate() {

@@ -1,13 +1,17 @@
 /**
  * Roof analysis for one area (pure; `roof.worker.ts` wraps it): building chunk → roof cells + stats, then for
  * every panel type the layout candidates and the chosen preset, so the UI can switch types and offer the
- * "next best" (FINANCE_MODEL §1). Caches the orientation terms per (tilt, azimuth) and the candidate sets per
+ * "next best" (FINANCE_MODEL §1). The roof heatmap and stats are recomputed at the requested tilt/azimuth, so they
+ * agree with the panel numbers. Caches the orientation terms per (tilt, azimuth) and the candidate sets per
  * (building, tilt, azimuth, panel type): only `applyPreset` reruns when the preset or target changes.
  */
 import type { Container } from "../data/bin";
 import {
+  annualTerms,
   orientation,
   sunInputs,
+  unshadedPoa,
+  type AnnualTerms,
   type Orientation,
   type SunInputs,
 } from "../energy/model";
@@ -17,7 +21,6 @@ import {
   applyPreset,
   candidates,
   pitchSuns,
-  unshadedPoa,
   type CandidateSet,
   type Layout,
   type PanelType,
@@ -25,6 +28,7 @@ import {
 } from "./layout";
 import {
   cellCornersLonLat,
+  cellPoa,
   roofFromChunk,
   roofStats,
   type Roof,
@@ -86,7 +90,7 @@ export class RoofAnalyzer {
   private readonly year: number;
   private readonly orientations = new Map<
     string,
-    { o: Orientation; unshaded: number }
+    { o: Orientation; terms: AnnualTerms; unshaded: number }
   >();
   private readonly sets = new Map<string, CandidateSet>();
   private roof: { id: string; roof: Roof; corners: Float64Array } | null = null;
@@ -109,7 +113,8 @@ export class RoofAnalyzer {
     let v = this.orientations.get(key);
     if (!v) {
       const o = orientation(this.sun, tilt, az);
-      v = { o, unshaded: unshadedPoa(this.sun, o) };
+      const terms = annualTerms(this.sun, o);
+      v = { o, terms, unshaded: unshadedPoa(terms) };
       this.orientations.set(key, v);
     }
     return v;
@@ -132,7 +137,8 @@ export class RoofAnalyzer {
   analyze(chunk: Container, p: RoofParams): RoofResult {
     const t0 = performance.now();
     const roof = this.load(chunk);
-    const { o, unshaded } = this.orient(p.tilt, p.azimuth);
+    const { o, terms, unshaded } = this.orient(p.tilt, p.azimuth);
+    const cells = cellPoa(roof, terms); // heatmap + stats at the panels' orientation
     const [lat, lon] = this.area.centroid;
     const suns = pitchSuns(lat, lon, this.year);
     const layouts = new Map<string, { set: CandidateSet; layout: Layout }>();
@@ -162,12 +168,8 @@ export class RoofAnalyzer {
     return {
       id: roof.id,
       heightM: roof.heightM,
-      stats: roofStats(roof),
-      cells: {
-        corners: this.roof!.corners.slice(),
-        kwh: roof.kwh.slice(),
-        loss: roof.loss.slice(),
-      },
+      stats: roofStats(roof, cells),
+      cells: { corners: this.roof!.corners.slice(), ...cells },
       usable: roof.usable.flat().map(lonLat),
       params: p,
       panelId,

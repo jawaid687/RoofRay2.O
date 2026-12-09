@@ -113,6 +113,41 @@ export function orientation(
   return { tilt, azimuth: panelAz, S, D, G };
 }
 
+/**
+ * Annual totals (kWh/m²) of one orientation's terms: `S[p]` the shadeable term summed over the sub-samples in
+ * sky patch p, `D` the sky-diffuse term, `G` the ground term. A point with patch bits v and sky-view s then gets
+ * POA = Σ_p v[p]·S[p] + s·D + G, the annual sum of the per-sub-sample POA in `panelDc` (linear in v and s).
+ */
+export interface AnnualTerms {
+  S: Float64Array; // [n_patches]
+  D: number;
+  G: number;
+}
+
+export function annualTerms(sun: SunInputs, o: Orientation): AnnualTerms {
+  const S = new Float64Array(sun.nPatches);
+  let D = 0;
+  let G = 0;
+  for (let h = 0; h < sun.nHours; h++) {
+    G += o.G[h] * sun.nSub;
+    for (let k = 0; k < sun.nSub; k++) {
+      const i = h * sun.nSub + k;
+      if (sun.patch[i] >= 0) S[sun.patch[i]] += o.S[i];
+      D += o.D[i];
+    }
+  }
+  const scale = 1 / sun.nSub / 1000;
+  for (let p = 0; p < S.length; p++) S[p] *= scale;
+  return { S, D: D * scale, G: G * scale };
+}
+
+/** Unshaded annual POA (v = 1, SVF = 1), kWh/m². */
+export function unshadedPoa(t: AnnualTerms): number {
+  let s = t.D + t.G;
+  for (let p = 0; p < t.S.length; p++) s += t.S[p];
+  return s;
+}
+
 /** A panel's covered cells, reduced: v̄[patch] = mean bit, svf = mean SVF_h (uint8/255). */
 export interface PanelCells {
   vbar: Float64Array; // [n_patches]

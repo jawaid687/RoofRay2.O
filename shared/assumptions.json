@@ -22,6 +22,8 @@
 
   "panel.default_tilt": {"value": 22, "unit": "deg", "source": "docs/SHADE_ENGINE.md §10 / PLAN.md (≈ latitude 23.8°N, slightly flattened)", "retrieved": "2026-12-07"},
   "panel.default_azimuth": {"value": 180, "unit": "deg", "source": "south-facing, northern hemisphere", "retrieved": "2026-12-07"},
+  "panel.tilt_range": {"value": [0, 40], "unit": "deg", "source": "flat-roof racking in Dhaka: 0° (flush) to ~40° (latitude 23.8° + margin); UI slider bounds", "retrieved": "2026-12-09"},
+  "panel.azimuth_range": {"value": [90, 270], "unit": "deg", "source": "east to west through south; north-facing panels on a flat roof are never chosen at 23.8°N; UI slider bounds", "retrieved": "2026-12-09"},
   "layout.setback": {"value": 1.0, "unit": "m", "source": "docs/FINANCE_MODEL.md §2", "retrieved": "2026-12-07"},
   "layout.min_sliver_width": {"value": 2.0, "unit": "m", "source": "docs/FINANCE_MODEL.md §2", "retrieved": "2026-12-07"},
   "layout.max_shading_loss_best_roi": {"value": 0.15, "unit": "fraction", "source": "docs/FINANCE_MODEL.md §2 (Best ROI preset)", "retrieved": "2026-12-07"},

@@ -174,6 +174,8 @@ Measured (checkpoint 3): max separation **0.015°**, max |Δzenith| 0.014°, max
 
 These are for display. Energy for an actual layout is recomputed exactly in the browser from bitmasks + SVF + sun table for the chosen tilt/azimuth.
 
+The selected roof's heatmap and stats in the app follow the chosen tilt/azimuth too, so they agree with the panel numbers: with the orientation's annual terms `S[p]` (shadeable term summed over the sub-samples in patch p), `D` (sky diffuse) and `G` (ground), a cell gets `POA = Σ_p v[p]·S[p] + SVF_h·D + G` and `loss = 1 − POA / (Σ_p S[p] + D + G)`: the §7 panel POA for a single cell (`energy/model.ts` `annualTerms`, `roof/roof.ts` `cellPoa`). At the default orientation it reproduces `kwh_m2_yr` and `shading_loss` to 1e-7 (`layout.test.ts`).
+
 ## 11. Validation (tests)
 
 | Test                                       | Criterion                                         |

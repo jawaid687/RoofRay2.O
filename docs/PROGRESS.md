@@ -290,7 +290,7 @@ Unchanged: Earth Engine auth (user action), tippecanoe/GDAL (sudo, not blocking)
 ### Done
 
 - **Python reference energy model** `roofray/irradiance/energy.py`: `SunInputs.from_blocks` (exactly the `sun.bin` the browser reads), `panel_cells` (v̄ per patch, s̄), `system_energy` (per-sub-sample POA → Faiman → PVWatts DC → losses/bifacial → inverter clip, Dhaka-local months), `loss_factor`, `inverter_ac_w`. `poa.py` refactored: `poa_components()` (S, D, G per sub-sample) shared by `sky_weights` and the energy model. Spec: SHADE_ENGINE §7 "Exact definition". Tests: `tests/test_energy.py` (hand-computed sub-samples, losses, clipping, shading, month boundary at UTC+6).
-- **TS energy model** `web/src/energy/`: `perez.ts` (line-by-line pvlib 0.16 Perez incl. its zeroing rules, AOI, Kasten-Young, ASHRAE IAM), `model.ts` (`sunInputs`, `orientation`, `panelCells` from packed bits, `panelDc`, `systemEnergy`, `systemFromDc`, `lossFactor`, `inverterAcW`). **Parity: worst annual error 2e-16** on 8 real-cell cases (spec < 0.5 %). Bench (`BENCH=1`, `model.bench.test.ts`): orientation 4 ms + 100 panels 13 ms, so a worker is optional for single layouts.
+- **TS energy model** `web/src/energy/`: `perez.ts` (line-by-line pvlib 0.16 Perez incl. its zeroing rules, AOI, Kasten-Young, ASHRAE IAM), `model.ts` (`sunInputs`, `orientation`, `panelCells` from packed bits, `panelDc`, `systemEnergy`, `lossFactor`, `inverterAcW`). **Parity: worst annual error 2e-16** on 8 real-cell cases (spec < 0.5 %). Bench (`BENCH=1`, `model.bench.test.ts`): orientation 4 ms + 100 panels 13 ms, so a worker is optional for single layouts.
 - **UTM in TS** `web/src/geo/utm.ts` (Krüger n⁶, Karney 2011): vs pyproj, forward 2.5e-6 mm, inverse < 1e-9°.
 - **Manifest `utm_epsg`** (schema `web_export.md` first), ENGINE_VERSION **0.3.3**, demo rebuilt.
 - **Roof** `web/src/roof/roof.ts`: `roofFromChunk` (cells, footprint, usable → local true-north frame), `cellCornersLonLat` (display squares), `roofStats` (roof/usable area, mean kWh/m², shading loss mean/p90).
@@ -339,6 +339,15 @@ Unchanged from checkpoint 6.
 - **Map:** click an in-area building to select it (blue outline); roof cell heatmap at roof height (3D) on the manifest ramp; usable outline; panels coloured by shading loss (`shading_loss` ramp in `shared/colormaps.json`, domain [0, 2 × Best ROI limit]); unchosen candidates faint; panel tooltip.
 - **UI `ui/RoofPanel.tsx`:** roof stats (height, roof/usable area, yield, shading loss, max panels, pitch), tilt 0–40° and azimuth 90–270° sliders, preset buttons + target kWh (typing a target switches to Match), panel type select (with each type's kWh) + "Next best →", result (kWh/yr, panels, kWp, inverter, specific yield, panel shading loss, unmet target warning), monthly bars, loss legend.
 - **Browser scenario** `web/scripts/steps-roof.json` (`node web/scripts/browser-check.mjs "http://localhost:5199/?area=demo" <out> web/scripts/steps-roof.json` with the dev server on 5199).
+
+### Code-review fixes on checkpoint 8
+
+- **Roof heatmap and stats follow the tilt/azimuth sliders** (before, they stayed at the pipeline's 22°/180° while the panels moved, so the two shading-loss numbers disagreed). `annualTerms` + `cellPoa` (SHADE_ENGINE §10) reproduce the pipeline's per-cell kWh/m² to 7.5e-8 and loss to 3e-8 at the default orientation.
+- **Tests that were missing:** Best ROI cutoff (a panel exactly at the limit kept, 1e-9 above dropped); `RpcClient` + `serve`; `LatestWins` (coalescing, errors, clear); `RoofService` (per-area load once, chunk FIFO, failed loads retried, missing `utm_epsg`); `RoofClient` message shape and `isCurrent`. The commit message of `e02bb71` had claimed the cutoff test (LESSONS).
+- **Refactors:** the worker's state moved into `roof/service.ts` (the worker is now a thin `serve`); the controller's coalescing into `state/latest.ts`; `RoofQuery` bundles area + building + params; one shading-loss colour domain (`ui/colormap.ts`); `roofLayers()` and one polygon-offset helper in `MapView`; one ring-edge walk in `layout.ts`; `gapSuns` instead of `pitchSunList`; the never-hit `rejectedNoCells` counter removed; slider ranges from `panel.tilt_range` / `panel.azimuth_range`; the Python loss test derives its keys; `web/dist/` ignored.
+- **Docs:** Match ranking rule (FINANCE_MODEL §1), Day 6 items pulled into Day 5 (PLAN).
+- **Checked:** vitest 115 passed (2 skipped), pytest 78, tsc and `vite build` clean. Headless Chrome on roof 98cd…: every number as in the table below (113 → 114 ms); tilt 22° → 10° now moves the roof yield 1,721 → 1,640 kWh/m² and the heatmap with it; layer order unchanged (cells, roof shadows, panels).
+- `"losses.lid_poly"` stays named in both `energy.py` and `model.ts` on purpose: it is the one exception to the prefix rule, mirrored for parity, and the parity fixture has LID cases.
 
 ### Measured / verified (headless Chrome, demo area)
 

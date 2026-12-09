@@ -5,7 +5,8 @@ import pandas as pd
 import pytest
 
 from roofray.config import A
-from roofray.irradiance.energy import PanelSpec, SunInputs, inverter_ac_w, loss_factor, panel_cells, system_energy
+from roofray.irradiance.energy import (LID_KEY, PanelSpec, SunInputs, inverter_ac_w, loss_factor, loss_keys,
+                                      panel_cells, system_energy)
 from roofray.irradiance.poa import local_month, poa_components
 from roofray.shade.sweep import words_per_cell
 
@@ -38,8 +39,11 @@ def test_single_subsample_by_hand():
 
 
 def test_losses_and_bifacial():
-    base = np.prod([1 - A(k) for k in ("losses.soiling", "losses.wiring", "losses.mismatch", "losses.connections",
-                                       "losses.nameplate", "losses.availability")])
+    # every `losses.*` assumption counts (none listed by hand, SHADE_ENGINE §7); LID only for `lid` panels
+    keys = loss_keys(lid=False)
+    assert keys and all(k.startswith("losses.") for k in keys) and keys == sorted(keys)
+    assert loss_keys(lid=True) == sorted(keys + [LID_KEY])
+    base = np.prod([1 - A(k) for k in keys])
     assert loss_factor(PERC) == pytest.approx(base)
     assert loss_factor(PanelSpec(335, -0.4, False, True)) == pytest.approx(base * (1 - A("losses.lid_poly")))
     assert loss_factor(PanelSpec(580, -0.3, True, False)) == pytest.approx(base * (1 + A("bifacial.gain")))
